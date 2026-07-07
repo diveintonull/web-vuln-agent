@@ -6,6 +6,7 @@ from web_vuln_agent.analysis.parser import (
     ParsedFunction,
     ParsedImport,
     PythonASTParser,
+    extract_python_routes,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "ParsedFunction",
     "ParsedImport",
     "PythonASTParser",
+    "extract_python_routes",
 ]

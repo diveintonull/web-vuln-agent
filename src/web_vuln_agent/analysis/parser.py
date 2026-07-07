@@ -2,13 +2,33 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import tree_sitter_python
 from tree_sitter import Language, Node, Parser
 
+from web_vuln_agent.models import RouteInfo
+
 PY_LANGUAGE = Language(tree_sitter_python.language())
+
+_ROUTE_DECORATOR_RE = re.compile(
+    r"^@(?P<obj>[A-Za-z_][A-Za-z0-9_.]*)\.(?P<verb>route|get|post|put|delete|patch|options|head)\s*\((?P<args>.*)\)\s*$",
+    re.DOTALL,
+)
+_STRING_LITERAL_RE = re.compile(r"""['"]([^'"]*)['"]""")
+_METHODS_KW_RE = re.compile(r"methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]")
+_AUTH_DECORATOR_HINTS = (
+    "auth",
+    "login",
+    "jwt",
+    "token",
+    "permission",
+    "role",
+    "admin",
+    "authenticated",
+)
 
 
 @dataclass
@@ -253,3 +273,55 @@ class PythonASTParser:
                 line=line,
             )
         )
+
+
+def extract_python_routes(parsed: ParsedFile) -> list[RouteInfo]:
+    """Extract Flask and FastAPI HTTP routes from a parsed Python file."""
+    routes: list[RouteInfo] = []
+    for fn in parsed.functions:
+        auth_decorators = [
+            dec
+            for dec in fn.decorators
+            if any(hint in dec.lower() for hint in _AUTH_DECORATOR_HINTS)
+        ]
+        for dec in fn.decorators:
+            match = _ROUTE_DECORATOR_RE.match(dec)
+            if not match:
+                continue
+            verb = match.group("verb").lower()
+            args_str = match.group("args")
+            path_match = _STRING_LITERAL_RE.search(args_str)
+            if not path_match:
+                continue
+            route_path = path_match.group(1)
+
+            if verb == "route":
+                methods_match = _METHODS_KW_RE.search(args_str)
+                if methods_match:
+                    methods = [
+                        m.upper()
+                        for m in _STRING_LITERAL_RE.findall(methods_match.group(1))
+                    ]
+                else:
+                    methods = ["GET"]
+                framework = "flask"
+            else:
+                methods = [verb.upper()]
+                framework = "fastapi" if "router" in match.group("obj").lower() else "flask"
+
+            for method in methods:
+                routes.append(
+                    RouteInfo(
+                        method=method,
+                        path=route_path,
+                        handler_name=fn.qualname,
+                        file_path=parsed.file_path,
+                        start_line=fn.start_line,
+                        end_line=fn.end_line,
+                        framework=framework,
+                        language="python",
+                        auth_decorators=auth_decorators,
+                        parameters=fn.parameters,
+                    )
+                )
+    return routes
