@@ -209,7 +209,7 @@ class PythonASTParser:
                         ParsedCall(callee=callee, expression=expr, line=curr.start_point[0] + 1)
                     )
             # Do not descend into nested function/class defs; they are parsed separately
-            if curr.type in ("function_definition", "class_definition") and curr is not node:
+            if curr.type in ("function_definition", "class_definition") and curr.id != node.id:
                 continue
             for child in reversed(curr.children):
                 stack.append(child)
@@ -251,7 +251,7 @@ class PythonASTParser:
                 module = self._node_text(mod_node, source_bytes)
 
         for child in node.children:
-            if child is mod_node:
+            if mod_node is not None and child.id == mod_node.id:
                 continue
             if child.type == "dotted_name":
                 sym = self._node_text(child, source_bytes)
