@@ -70,3 +70,30 @@ def test_extract_routes_from_flask_fixture(vuln_flask_app_path: Path) -> None:
     assert routes[0].method == "GET"
     assert routes[0].path == "/health"
     assert routes[0].handler_name == "health"
+
+
+def test_resolve_flask_blueprint_and_fastapi_prefixes(vuln_flask_app_path: Path) -> None:
+    parser = PythonASTParser()
+    orders_parsed = parser.parse_file(
+        vuln_flask_app_path / "routes" / "orders.py", relative_to=vuln_flask_app_path
+    )
+    orders_routes = extract_python_routes(orders_parsed)
+    assert {(r.method, r.path, r.handler_name) for r in orders_routes} == {
+        ("GET", "/api/orders/mine", "get_my_orders"),
+        ("GET", "/api/orders/<int:order_id>", "get_order_detail"),
+        ("GET", "/api/orders/search", "search_orders"),
+    }
+    assert all(r.auth_decorators == ["@require_auth"] for r in orders_routes)
+
+    fastapi_src = """
+from fastapi import APIRouter
+users_router = APIRouter(prefix="/v2/users")
+
+@users_router.get("/{user_id}")
+async def get_user(user_id: int):
+    return {"id": user_id}
+"""
+    parsed_fa = parser.parse_source(fastapi_src, "routes/users.py")
+    fa_routes = extract_python_routes(parsed_fa)
+    assert len(fa_routes) == 1
+    assert fa_routes[0].path == "/v2/users/{user_id}"

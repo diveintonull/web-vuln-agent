@@ -69,6 +69,7 @@ class ParsedFile:
     source: str
     imports: list[ParsedImport] = field(default_factory=list)
     functions: list[ParsedFunction] = field(default_factory=list)
+    router_prefixes: dict[str, str] = field(default_factory=dict)
 
 
 class PythonASTParser:
@@ -106,6 +107,8 @@ class PythonASTParser:
                 self._extract_import_statement(child, source_bytes, parsed)
             elif child.type == "import_from_statement":
                 self._extract_import_from(child, source_bytes, parsed)
+            elif child.type == "expression_statement":
+                self._extract_router_prefix(child, source_bytes, parsed)
             elif child.type == "decorated_definition":
                 decorators = [
                     self._node_text(c, source_bytes).strip()
@@ -215,6 +218,28 @@ class PythonASTParser:
                 stack.append(child)
         return calls
 
+    def _extract_router_prefix(
+        self, node: Node, source_bytes: bytes, parsed: ParsedFile
+    ) -> None:
+        assign = next((c for c in node.children if c.type == "assignment"), None)
+        if assign is None:
+            return
+        left = assign.child_by_field_name("left")
+        right = assign.child_by_field_name("right")
+        if left is None or right is None or right.type != "call":
+            return
+        fn_node = right.child_by_field_name("function")
+        if fn_node is None:
+            return
+        callee = self._node_text(fn_node, source_bytes).strip()
+        if not (callee.endswith("Blueprint") or callee.endswith("APIRouter")):
+            return
+        right_text = self._node_text(right, source_bytes)
+        prefix_match = re.search(r"(?:url_prefix|prefix)\s*=\s*['\"]([^'\"]+)['\"]", right_text)
+        if prefix_match:
+            var_name = self._node_text(left, source_bytes).strip()
+            parsed.router_prefixes[var_name] = prefix_match.group(1).rstrip("/")
+
     def _extract_import_statement(
         self, node: Node, source_bytes: bytes, parsed: ParsedFile
     ) -> None:
@@ -293,7 +318,14 @@ def extract_python_routes(parsed: ParsedFile) -> list[RouteInfo]:
             path_match = _STRING_LITERAL_RE.search(args_str)
             if not path_match:
                 continue
-            route_path = path_match.group(1)
+            raw_path = path_match.group(1)
+            obj_name = match.group("obj")
+            prefix = parsed.router_prefixes.get(obj_name, "")
+            if prefix:
+                suffix = raw_path if raw_path.startswith("/") else f"/{raw_path}"
+                route_path = f"{prefix}{suffix}" if raw_path not in ("", "/") else prefix
+            else:
+                route_path = raw_path
 
             if verb == "route":
                 methods_match = _METHODS_KW_RE.search(args_str)
