@@ -139,6 +139,15 @@ class CallGraphSlicer:
                     if t_key not in visited:
                         queue.append((target, depth + 1))
 
+            # Also pull in custom auth/middleware decorators referenced on entry handlers
+            if depth == 0:
+                for dec in fn.decorators:
+                    dec_name = dec.lstrip("@").split("(")[0].strip()
+                    for target in self._resolve_call(fn, dec_name):
+                        t_key = f"{target.file_path}::{target.qualname}"
+                        if t_key not in visited:
+                            queue.append((target, depth + 1))
+
         sinks: list[SinkHit] = []
         for key in order:
             sinks.extend(detect_sinks_in_function(visited[key]))
@@ -174,36 +183,80 @@ class CallGraphSlicer:
         targets.sort(key=lambda t: t.risk_score, reverse=True)
         return targets
 
+    def _resolve_import_module(self, caller_file: str, module: str, level: int) -> str:
+        """Resolve relative import module path against the caller's package path."""
+        if level <= 0:
+            return module
+        parts = caller_file.removesuffix(".py").split("/")
+        # Pop filename, then pop (level - 1) parent packages
+        pkg_parts = parts[:-1]
+        up = max(0, level - 1)
+        if up >= len(pkg_parts):
+            base_parts: list[str] = []
+        elif up == 0:
+            base_parts = pkg_parts
+        else:
+            base_parts = pkg_parts[:-up]
+        if module:
+            return ".".join([*base_parts, module])
+        return ".".join(base_parts)
+
     def _resolve_call(self, caller: ParsedFunction, callee: str) -> list[ParsedFunction]:
         parsed_file = self.index.files.get(caller.file_path)
         if parsed_file is None:
             return []
+
+        # 0. Method call on self/cls inside a class
+        if caller.class_name and callee.startswith(("self.", "cls.")):
+            method_name = callee.split(".", 1)[1]
+            same_cls = self.index.get_function(
+                caller.file_path, f"{caller.class_name}.{method_name}"
+            )
+            if same_cls is not None:
+                return [same_cls]
 
         # 1. Direct same-file symbol
         local_match = self.index.get_function(caller.file_path, callee)
         if local_match is not None:
             return [local_match]
 
-        # 2. Direct imported symbol (from module import func [as alias])
+        # 2. Direct or relative imported symbol (from [.]module import func [as alias])
         base_name = callee.split(".")[0]
         for imp in parsed_file.imports:
+            resolved_mod = (
+                self._resolve_import_module(caller.file_path, imp.module, imp.level)
+                if imp.is_relative
+                else imp.module
+            )
             if callee in imp.names:
                 orig_name = imp.names[callee]
-                target_file = self.index.module_to_file.get(imp.module)
+                target_file = self.index.module_to_file.get(resolved_mod)
+                if not target_file and resolved_mod:
+                    # Handle `from . import submodule`
+                    target_file = self.index.module_to_file.get(f"{resolved_mod}.{orig_name}")
                 if target_file:
                     fn = self.index.get_function(target_file, orig_name)
                     if fn is not None:
                         return [fn]
             elif base_name in imp.names and "." in callee:
                 attr = callee.split(".", 1)[1]
-                target_file = self.index.module_to_file.get(imp.module)
+                orig_mod_alias = imp.names[base_name]
+                candidate_mod = (
+                    f"{resolved_mod}.{orig_mod_alias}"
+                    if resolved_mod and orig_mod_alias != resolved_mod
+                    else (resolved_mod or orig_mod_alias)
+                )
+                target_file = self.index.module_to_file.get(
+                    candidate_mod
+                ) or self.index.module_to_file.get(resolved_mod)
                 if target_file:
                     fn = self.index.get_function(target_file, attr)
                     if fn is not None:
                         return [fn]
 
-        # 3. Fallback unique name match in repository
-        candidates = self.index.functions_by_name.get(callee, [])
+        # 3. Fallback unique symbol/method match in repository
+        lookup_name = callee.split(".")[-1] if "." in callee else callee
+        candidates = self.index.functions_by_name.get(lookup_name, [])
         if len(candidates) == 1:
             return candidates
         return []
