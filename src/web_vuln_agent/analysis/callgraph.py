@@ -1,0 +1,224 @@
+"""Cross-file symbol index, call graph traversal, and token-budgeted route slicing."""
+
+from __future__ import annotations
+
+from collections import deque
+from pathlib import Path
+
+from web_vuln_agent.analysis.parser import (
+    ParsedFile,
+    ParsedFunction,
+    PythonASTParser,
+    extract_python_routes,
+)
+from web_vuln_agent.models import CallSlice, RouteInfo
+
+_IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
+    ".agent_workspace",
+}
+
+
+def estimate_tokens(text: str) -> int:
+    """Fast heuristic token estimator (~4 chars per token for code)."""
+    return max(1, len(text) // 4) if text else 0
+
+
+class RepositoryIndex:
+    """Indexes parsed source files, module names, symbols, and routes for a repository."""
+
+    def __init__(self, repo_root: Path) -> None:
+        self.repo_root = repo_root.resolve()
+        self._py_parser = PythonASTParser()
+        self.files: dict[str, ParsedFile] = {}
+        self.module_to_file: dict[str, str] = {}
+        self.functions_by_key: dict[str, ParsedFunction] = {}
+        self.functions_by_name: dict[str, list[ParsedFunction]] = {}
+        self.routes: list[RouteInfo] = []
+
+    def build(self) -> RepositoryIndex:
+        self.files.clear()
+        self.module_to_file.clear()
+        self.functions_by_key.clear()
+        self.functions_by_name.clear()
+        self.routes.clear()
+
+        for path in sorted(self.repo_root.rglob("*.py")):
+            if any(part in _IGNORED_DIRS for part in path.parts):
+                continue
+            parsed = self._py_parser.parse_file(path, relative_to=self.repo_root)
+            self._register_parsed_file(parsed)
+
+        return self
+
+    def _register_parsed_file(self, parsed: ParsedFile) -> None:
+        rel = parsed.file_path.replace("\\", "/")
+        parsed.file_path = rel
+        self.files[rel] = parsed
+
+        module_name = self._path_to_module(rel)
+        self.module_to_file[module_name] = rel
+        if module_name.endswith(".__init__"):
+            self.module_to_file[module_name.removesuffix(".__init__")] = rel
+
+        for fn in parsed.functions:
+            fn.file_path = rel
+            key = f"{rel}::{fn.qualname}"
+            self.functions_by_key[key] = fn
+            self.functions_by_name.setdefault(fn.name, []).append(fn)
+            if fn.qualname != fn.name:
+                self.functions_by_name.setdefault(fn.qualname, []).append(fn)
+
+        self.routes.extend(extract_python_routes(parsed))
+
+    @staticmethod
+    def _path_to_module(rel_path: str) -> str:
+        no_ext = rel_path.removesuffix(".py")
+        return no_ext.replace("/", ".")
+
+    def get_function(self, file_path: str, qualname: str) -> ParsedFunction | None:
+        return self.functions_by_key.get(f"{file_path}::{qualname}")
+
+    def find_symbol(self, symbol: str) -> list[ParsedFunction]:
+        if "::" in symbol and symbol in self.functions_by_key:
+            return [self.functions_by_key[symbol]]
+        return list(self.functions_by_name.get(symbol, []))
+
+
+class CallGraphSlicer:
+    """Slices a repository from an HTTP route handler down through called functions."""
+
+    def __init__(self, index: RepositoryIndex) -> None:
+        self.index = index
+
+    def slice_route(
+        self,
+        route: RouteInfo,
+        max_depth: int = 3,
+        max_tokens: int = 6000,
+    ) -> CallSlice:
+        entry = self.index.get_function(route.file_path, route.handler_name)
+        if entry is None:
+            return CallSlice(
+                route=route,
+                has_auth=bool(route.auth_decorators),
+            )
+
+        visited: dict[str, ParsedFunction] = {}
+        order: list[str] = []
+        queue: deque[tuple[ParsedFunction, int]] = deque([(entry, 0)])
+
+        while queue:
+            fn, depth = queue.popleft()
+            key = f"{fn.file_path}::{fn.qualname}"
+            if key in visited:
+                continue
+            visited[key] = fn
+            order.append(key)
+
+            if depth >= max_depth:
+                continue
+
+            for call in fn.calls:
+                for target in self._resolve_call(fn, call.callee):
+                    t_key = f"{target.file_path}::{target.qualname}"
+                    if t_key not in visited:
+                        queue.append((target, depth + 1))
+
+        bundle, files_included = self._render_bundle(order, visited, max_tokens=max_tokens)
+        return CallSlice(
+            route=route,
+            chain=order,
+            code_bundle=bundle,
+            estimated_tokens=estimate_tokens(bundle),
+            has_auth=bool(route.auth_decorators),
+            files_included=files_included,
+        )
+
+    def _resolve_call(self, caller: ParsedFunction, callee: str) -> list[ParsedFunction]:
+        parsed_file = self.index.files.get(caller.file_path)
+        if parsed_file is None:
+            return []
+
+        # 1. Direct same-file symbol
+        local_match = self.index.get_function(caller.file_path, callee)
+        if local_match is not None:
+            return [local_match]
+
+        # 2. Direct imported symbol (from module import func [as alias])
+        base_name = callee.split(".")[0]
+        for imp in parsed_file.imports:
+            if callee in imp.names:
+                orig_name = imp.names[callee]
+                target_file = self.index.module_to_file.get(imp.module)
+                if target_file:
+                    fn = self.index.get_function(target_file, orig_name)
+                    if fn is not None:
+                        return [fn]
+            elif base_name in imp.names and "." in callee:
+                attr = callee.split(".", 1)[1]
+                target_file = self.index.module_to_file.get(imp.module)
+                if target_file:
+                    fn = self.index.get_function(target_file, attr)
+                    if fn is not None:
+                        return [fn]
+
+        # 3. Fallback unique name match in repository
+        candidates = self.index.functions_by_name.get(callee, [])
+        if len(candidates) == 1:
+            return candidates
+        return []
+
+    def _render_bundle(
+        self,
+        order: list[str],
+        visited: dict[str, ParsedFunction],
+        max_tokens: int,
+    ) -> tuple[str, list[str]]:
+        sections: list[str] = []
+        files_included: list[str] = []
+        used_tokens = 0
+        grouped: dict[str, list[ParsedFunction]] = {}
+
+        for key in order:
+            fn = visited[key]
+            grouped.setdefault(fn.file_path, []).append(fn)
+
+        for file_path, active_fns in grouped.items():
+            parsed_file = self.index.files.get(file_path)
+            active_keys = {f"{f.file_path}::{f.qualname}" for f in active_fns}
+            header_lines = [f"# === File: {file_path} ==="]
+
+            if parsed_file is not None:
+                # Fold unrelated functions in the same file as compact signatures
+                folded = [
+                    f"# (folded) {other.signature}"
+                    for other in parsed_file.functions
+                    if f"{other.file_path}::{other.qualname}" not in active_keys
+                ]
+                if folded:
+                    header_lines.extend(folded[:8])
+
+            file_chunks = ["\n".join(header_lines)]
+            for fn in active_fns:
+                chunk = f"# lines {fn.start_line}-{fn.end_line}\n{fn.source}"
+                chunk_tokens = estimate_tokens(chunk)
+                if used_tokens + chunk_tokens > max_tokens and sections:
+                    file_chunks.append(f"# (truncated due to token budget) {fn.signature}")
+                    continue
+                file_chunks.append(chunk)
+                used_tokens += chunk_tokens
+
+            sections.append("\n\n".join(file_chunks))
+            files_included.append(file_path)
+
+        return "\n\n".join(sections), files_included
