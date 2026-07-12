@@ -11,7 +11,12 @@ from web_vuln_agent.analysis.parser import (
     PythonASTParser,
     extract_python_routes,
 )
-from web_vuln_agent.models import CallSlice, RouteInfo
+from web_vuln_agent.analysis.sinks import (
+    detect_sinks_in_function,
+    infer_suspected_vulns,
+    score_candidate,
+)
+from web_vuln_agent.models import CallSlice, CandidateTarget, RouteInfo, SinkHit
 
 _IGNORED_DIRS = {
     ".git",
@@ -134,15 +139,40 @@ class CallGraphSlicer:
                     if t_key not in visited:
                         queue.append((target, depth + 1))
 
+        sinks: list[SinkHit] = []
+        for key in order:
+            sinks.extend(detect_sinks_in_function(visited[key]))
+
         bundle, files_included = self._render_bundle(order, visited, max_tokens=max_tokens)
         return CallSlice(
             route=route,
             chain=order,
+            sinks=sinks,
             code_bundle=bundle,
             estimated_tokens=estimate_tokens(bundle),
             has_auth=bool(route.auth_decorators),
             files_included=files_included,
         )
+
+    def build_candidate_targets(self, max_depth: int = 3) -> list[CandidateTarget]:
+        """Slice all indexed routes and return risk-sorted CandidateTarget entries."""
+        targets: list[CandidateTarget] = []
+        for idx, route in enumerate(self.index.routes, start=1):
+            call_slice = self.slice_route(route, max_depth=max_depth)
+            suspected = infer_suspected_vulns(route, call_slice.sinks)
+            risk = score_candidate(route, call_slice.sinks, call_slice.has_auth)
+            targets.append(
+                CandidateTarget(
+                    target_id=f"target-{idx:03d}",
+                    route=route,
+                    risk_score=risk,
+                    suspected_vuln_types=suspected,
+                    sinks=call_slice.sinks,
+                    has_auth=call_slice.has_auth,
+                )
+            )
+        targets.sort(key=lambda t: t.risk_score, reverse=True)
+        return targets
 
     def _resolve_call(self, caller: ParsedFunction, callee: str) -> list[ParsedFunction]:
         parsed_file = self.index.files.get(caller.file_path)

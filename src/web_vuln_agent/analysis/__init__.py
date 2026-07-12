@@ -13,6 +13,11 @@ from web_vuln_agent.analysis.parser import (
     PythonASTParser,
     extract_python_routes,
 )
+from web_vuln_agent.analysis.sinks import (
+    detect_sinks_in_function,
+    infer_suspected_vulns,
+    score_candidate,
+)
 
 __all__ = [
     "CallGraphSlicer",
@@ -22,6 +27,9 @@ __all__ = [
     "ParsedImport",
     "PythonASTParser",
     "RepositoryIndex",
+    "detect_sinks_in_function",
     "estimate_tokens",
     "extract_python_routes",
+    "infer_suspected_vulns",
+    "score_candidate",
 ]
