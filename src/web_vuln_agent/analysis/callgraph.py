@@ -1,0 +1,307 @@
+"""Cross-file symbol index, call graph traversal, and token-budgeted route slicing."""
+
+from __future__ import annotations
+
+from collections import deque
+from pathlib import Path
+
+from web_vuln_agent.analysis.parser import (
+    ParsedFile,
+    ParsedFunction,
+    PythonASTParser,
+    extract_python_routes,
+)
+from web_vuln_agent.analysis.sinks import (
+    detect_sinks_in_function,
+    infer_suspected_vulns,
+    score_candidate,
+)
+from web_vuln_agent.models import CallSlice, CandidateTarget, RouteInfo, SinkHit
+
+_IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
+    ".agent_workspace",
+}
+
+
+def estimate_tokens(text: str) -> int:
+    """Fast heuristic token estimator (~4 chars per token for code)."""
+    return max(1, len(text) // 4) if text else 0
+
+
+class RepositoryIndex:
+    """Indexes parsed source files, module names, symbols, and routes for a repository."""
+
+    def __init__(self, repo_root: Path) -> None:
+        self.repo_root = repo_root.resolve()
+        self._py_parser = PythonASTParser()
+        self.files: dict[str, ParsedFile] = {}
+        self.module_to_file: dict[str, str] = {}
+        self.functions_by_key: dict[str, ParsedFunction] = {}
+        self.functions_by_name: dict[str, list[ParsedFunction]] = {}
+        self.routes: list[RouteInfo] = []
+
+    def build(self) -> RepositoryIndex:
+        self.files.clear()
+        self.module_to_file.clear()
+        self.functions_by_key.clear()
+        self.functions_by_name.clear()
+        self.routes.clear()
+
+        for path in sorted(self.repo_root.rglob("*.py")):
+            if any(part in _IGNORED_DIRS for part in path.parts):
+                continue
+            parsed = self._py_parser.parse_file(path, relative_to=self.repo_root)
+            self._register_parsed_file(parsed)
+
+        return self
+
+    def _register_parsed_file(self, parsed: ParsedFile) -> None:
+        rel = parsed.file_path.replace("\\", "/")
+        parsed.file_path = rel
+        self.files[rel] = parsed
+
+        module_name = self._path_to_module(rel)
+        self.module_to_file[module_name] = rel
+        if module_name.endswith(".__init__"):
+            self.module_to_file[module_name.removesuffix(".__init__")] = rel
+
+        for fn in parsed.functions:
+            fn.file_path = rel
+            key = f"{rel}::{fn.qualname}"
+            self.functions_by_key[key] = fn
+            self.functions_by_name.setdefault(fn.name, []).append(fn)
+            if fn.qualname != fn.name:
+                self.functions_by_name.setdefault(fn.qualname, []).append(fn)
+
+        self.routes.extend(extract_python_routes(parsed))
+
+    @staticmethod
+    def _path_to_module(rel_path: str) -> str:
+        no_ext = rel_path.removesuffix(".py")
+        return no_ext.replace("/", ".")
+
+    def get_function(self, file_path: str, qualname: str) -> ParsedFunction | None:
+        return self.functions_by_key.get(f"{file_path}::{qualname}")
+
+    def find_symbol(self, symbol: str) -> list[ParsedFunction]:
+        if "::" in symbol and symbol in self.functions_by_key:
+            return [self.functions_by_key[symbol]]
+        return list(self.functions_by_name.get(symbol, []))
+
+
+class CallGraphSlicer:
+    """Slices a repository from an HTTP route handler down through called functions."""
+
+    def __init__(self, index: RepositoryIndex) -> None:
+        self.index = index
+
+    def slice_route(
+        self,
+        route: RouteInfo,
+        max_depth: int = 3,
+        max_tokens: int = 6000,
+    ) -> CallSlice:
+        entry = self.index.get_function(route.file_path, route.handler_name)
+        if entry is None:
+            return CallSlice(
+                route=route,
+                has_auth=bool(route.auth_decorators),
+            )
+
+        visited: dict[str, ParsedFunction] = {}
+        order: list[str] = []
+        queue: deque[tuple[ParsedFunction, int]] = deque([(entry, 0)])
+
+        while queue:
+            fn, depth = queue.popleft()
+            key = f"{fn.file_path}::{fn.qualname}"
+            if key in visited:
+                continue
+            visited[key] = fn
+            order.append(key)
+
+            if depth >= max_depth:
+                continue
+
+            for call in fn.calls:
+                for target in self._resolve_call(fn, call.callee):
+                    t_key = f"{target.file_path}::{target.qualname}"
+                    if t_key not in visited:
+                        queue.append((target, depth + 1))
+
+            # Also pull in custom auth/middleware decorators referenced on entry handlers
+            if depth == 0:
+                for dec in fn.decorators:
+                    dec_name = dec.lstrip("@").split("(")[0].strip()
+                    for target in self._resolve_call(fn, dec_name):
+                        t_key = f"{target.file_path}::{target.qualname}"
+                        if t_key not in visited:
+                            queue.append((target, depth + 1))
+
+        sinks: list[SinkHit] = []
+        for key in order:
+            sinks.extend(detect_sinks_in_function(visited[key]))
+
+        bundle, files_included = self._render_bundle(order, visited, max_tokens=max_tokens)
+        return CallSlice(
+            route=route,
+            chain=order,
+            sinks=sinks,
+            code_bundle=bundle,
+            estimated_tokens=estimate_tokens(bundle),
+            has_auth=bool(route.auth_decorators),
+            files_included=files_included,
+        )
+
+    def build_candidate_targets(self, max_depth: int = 3) -> list[CandidateTarget]:
+        """Slice all indexed routes and return risk-sorted CandidateTarget entries."""
+        targets: list[CandidateTarget] = []
+        for idx, route in enumerate(self.index.routes, start=1):
+            call_slice = self.slice_route(route, max_depth=max_depth)
+            suspected = infer_suspected_vulns(route, call_slice.sinks)
+            risk = score_candidate(route, call_slice.sinks, call_slice.has_auth)
+            targets.append(
+                CandidateTarget(
+                    target_id=f"target-{idx:03d}",
+                    route=route,
+                    risk_score=risk,
+                    suspected_vuln_types=suspected,
+                    sinks=call_slice.sinks,
+                    has_auth=call_slice.has_auth,
+                )
+            )
+        targets.sort(key=lambda t: t.risk_score, reverse=True)
+        return targets
+
+    def _resolve_import_module(self, caller_file: str, module: str, level: int) -> str:
+        """Resolve relative import module path against the caller's package path."""
+        if level <= 0:
+            return module
+        parts = caller_file.removesuffix(".py").split("/")
+        # Pop filename, then pop (level - 1) parent packages
+        pkg_parts = parts[:-1]
+        up = max(0, level - 1)
+        if up >= len(pkg_parts):
+            base_parts: list[str] = []
+        elif up == 0:
+            base_parts = pkg_parts
+        else:
+            base_parts = pkg_parts[:-up]
+        if module:
+            return ".".join([*base_parts, module])
+        return ".".join(base_parts)
+
+    def _resolve_call(self, caller: ParsedFunction, callee: str) -> list[ParsedFunction]:
+        parsed_file = self.index.files.get(caller.file_path)
+        if parsed_file is None:
+            return []
+
+        # 0. Method call on self/cls inside a class
+        if caller.class_name and callee.startswith(("self.", "cls.")):
+            method_name = callee.split(".", 1)[1]
+            same_cls = self.index.get_function(
+                caller.file_path, f"{caller.class_name}.{method_name}"
+            )
+            if same_cls is not None:
+                return [same_cls]
+
+        # 1. Direct same-file symbol
+        local_match = self.index.get_function(caller.file_path, callee)
+        if local_match is not None:
+            return [local_match]
+
+        # 2. Direct or relative imported symbol (from [.]module import func [as alias])
+        base_name = callee.split(".")[0]
+        for imp in parsed_file.imports:
+            resolved_mod = (
+                self._resolve_import_module(caller.file_path, imp.module, imp.level)
+                if imp.is_relative
+                else imp.module
+            )
+            if callee in imp.names:
+                orig_name = imp.names[callee]
+                target_file = self.index.module_to_file.get(resolved_mod)
+                if not target_file and resolved_mod:
+                    # Handle `from . import submodule`
+                    target_file = self.index.module_to_file.get(f"{resolved_mod}.{orig_name}")
+                if target_file:
+                    fn = self.index.get_function(target_file, orig_name)
+                    if fn is not None:
+                        return [fn]
+            elif base_name in imp.names and "." in callee:
+                attr = callee.split(".", 1)[1]
+                orig_mod_alias = imp.names[base_name]
+                candidate_mod = (
+                    f"{resolved_mod}.{orig_mod_alias}"
+                    if resolved_mod and orig_mod_alias != resolved_mod
+                    else (resolved_mod or orig_mod_alias)
+                )
+                target_file = self.index.module_to_file.get(
+                    candidate_mod
+                ) or self.index.module_to_file.get(resolved_mod)
+                if target_file:
+                    fn = self.index.get_function(target_file, attr)
+                    if fn is not None:
+                        return [fn]
+
+        # 3. Fallback unique symbol/method match in repository
+        lookup_name = callee.split(".")[-1] if "." in callee else callee
+        candidates = self.index.functions_by_name.get(lookup_name, [])
+        if len(candidates) == 1:
+            return candidates
+        return []
+
+    def _render_bundle(
+        self,
+        order: list[str],
+        visited: dict[str, ParsedFunction],
+        max_tokens: int,
+    ) -> tuple[str, list[str]]:
+        sections: list[str] = []
+        files_included: list[str] = []
+        used_tokens = 0
+        grouped: dict[str, list[ParsedFunction]] = {}
+
+        for key in order:
+            fn = visited[key]
+            grouped.setdefault(fn.file_path, []).append(fn)
+
+        for file_path, active_fns in grouped.items():
+            parsed_file = self.index.files.get(file_path)
+            active_keys = {f"{f.file_path}::{f.qualname}" for f in active_fns}
+            header_lines = [f"# === File: {file_path} ==="]
+
+            if parsed_file is not None:
+                # Fold unrelated functions in the same file as compact signatures
+                folded = [
+                    f"# (folded) {other.signature}"
+                    for other in parsed_file.functions
+                    if f"{other.file_path}::{other.qualname}" not in active_keys
+                ]
+                if folded:
+                    header_lines.extend(folded[:8])
+
+            file_chunks = ["\n".join(header_lines)]
+            for fn in active_fns:
+                chunk = f"# lines {fn.start_line}-{fn.end_line}\n{fn.source}"
+                chunk_tokens = estimate_tokens(chunk)
+                if used_tokens + chunk_tokens > max_tokens and sections:
+                    file_chunks.append(f"# (truncated due to token budget) {fn.signature}")
+                    continue
+                file_chunks.append(chunk)
+                used_tokens += chunk_tokens
+
+            sections.append("\n\n".join(file_chunks))
+            files_included.append(file_path)
+
+        return "\n\n".join(sections), files_included
