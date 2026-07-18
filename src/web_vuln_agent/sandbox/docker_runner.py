@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import docker
 import httpx
+from docker.errors import DockerException, NotFound
 
 
 class SandboxError(RuntimeError):
@@ -118,42 +121,79 @@ class DockerSandboxRunner:
             rm=True,
         )
 
-        network = await asyncio.to_thread(
-            self.client.networks.create,
-            network_name,
-            driver="bridge",
-            internal=self.config.disable_outbound,
-            labels={"managed_by": "web-vuln-agent", "wva_session": session_id},
-        )
+        network: Any = None
+        container: Any = None
+        try:
+            network = await asyncio.to_thread(
+                self.client.networks.create,
+                network_name,
+                driver="bridge",
+                internal=self.config.disable_outbound,
+                labels={"managed_by": "web-vuln-agent", "wva_session": session_id},
+            )
 
-        kwargs = self.build_container_kwargs(image_tag, session_id, network.name, canary_secret)
-        container = await asyncio.to_thread(self.client.containers.run, **kwargs)
-        await asyncio.to_thread(container.reload)
+            kwargs = self.build_container_kwargs(
+                image_tag, session_id, network.name, canary_secret
+            )
+            container = await asyncio.to_thread(self.client.containers.run, **kwargs)
+            await asyncio.to_thread(container.reload)
 
-        host_port = self._extract_host_port(container)
-        base_url = f"http://127.0.0.1:{host_port}"
+            host_port = self._extract_host_port(container)
+            base_url = f"http://127.0.0.1:{host_port}"
 
-        # Seed canary file inside container tmpfs for file-read / RCE oracle checks
-        await asyncio.to_thread(
-            container.exec_run,
-            [
-                "sh",
-                "-c",
-                f"printf '%s' '{canary_secret}' > {self.config.canary_secret_path}",
-            ],
-        )
+            # Seed canary file inside container tmpfs for file-read / RCE oracle checks
+            await asyncio.to_thread(
+                container.exec_run,
+                [
+                    "sh",
+                    "-c",
+                    f"printf '%s' '{canary_secret}' > {self.config.canary_secret_path}",
+                ],
+            )
 
-        await self._wait_until_healthy(base_url)
+            await self._wait_until_healthy(base_url)
 
-        return SandboxSession(
-            session_id=session_id,
-            container_id=container.id,
-            image_tag=image_tag,
-            network_name=network_name,
-            base_url=base_url,
-            canary_secret=canary_secret,
-            repo_path=str(resolved_repo),
-        )
+            return SandboxSession(
+                session_id=session_id,
+                container_id=container.id,
+                image_tag=image_tag,
+                network_name=network_name,
+                base_url=base_url,
+                canary_secret=canary_secret,
+                repo_path=str(resolved_repo),
+            )
+        except Exception as exc:
+            await self._safe_cleanup(container=container, network=network)
+            if isinstance(exc, SandboxError):
+                raise
+            raise SandboxError(f"Sandbox startup failed: {exc}") from exc
+
+    async def _safe_cleanup(
+        self,
+        container: Any | None = None,
+        network: Any | None = None,
+    ) -> None:
+        if container is not None:
+            try:
+                await asyncio.to_thread(container.remove, force=True)
+            except (NotFound, DockerException):
+                pass
+        if network is not None:
+            try:
+                await asyncio.to_thread(network.remove)
+            except (NotFound, DockerException):
+                pass
+
+    @asynccontextmanager
+    async def session(
+        self, repo_path: Path, dockerfile: str = "Dockerfile"
+    ) -> AsyncIterator[SandboxSession]:
+        """Async context manager guaranteeing container and network teardown."""
+        sess = await self.start(repo_path, dockerfile=dockerfile)
+        try:
+            yield sess
+        finally:
+            await self.stop(sess)
 
     def _extract_host_port(self, container: Any) -> int:
         port_key = f"{self.config.container_port}/tcp"
@@ -194,8 +234,15 @@ class DockerSandboxRunner:
         return int(exit_code), text
 
     async def stop(self, session: SandboxSession) -> None:
-        """Stop and remove sandbox container and its isolated network."""
-        container = await asyncio.to_thread(self.client.containers.get, session.container_id)
-        await asyncio.to_thread(container.remove, force=True)
-        network = await asyncio.to_thread(self.client.networks.get, session.network_name)
-        await asyncio.to_thread(network.remove)
+        """Stop and remove sandbox container and its isolated network safely."""
+        container = None
+        network = None
+        try:
+            container = await asyncio.to_thread(self.client.containers.get, session.container_id)
+        except (NotFound, DockerException):
+            pass
+        try:
+            network = await asyncio.to_thread(self.client.networks.get, session.network_name)
+        except (NotFound, DockerException):
+            pass
+        await self._safe_cleanup(container=container, network=network)
