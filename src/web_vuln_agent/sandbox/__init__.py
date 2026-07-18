@@ -6,9 +6,17 @@ from web_vuln_agent.sandbox.docker_runner import (
     SandboxError,
     SandboxSession,
 )
+from web_vuln_agent.sandbox.oracle import (
+    DeterministicOracle,
+    LocalOOBListener,
+    OOBEvent,
+)
 
 __all__ = [
+    "DeterministicOracle",
     "DockerSandboxRunner",
+    "LocalOOBListener",
+    "OOBEvent",
     "SandboxConfig",
     "SandboxError",
     "SandboxSession",
