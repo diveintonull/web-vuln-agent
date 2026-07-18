@@ -5,6 +5,9 @@ description = "Verification-first autonomous Web/API vulnerability auditing and 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "docker>=7.2.0",
+    "httpx>=0.29.0",
+    "mcp>=2.3.0",
     "pydantic>=2.7.0",
     "pyyaml>=6.0.1",
     "rich>=13.7.0",
@@ -44,6 +47,10 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
 exclude = ["^tests/fixtures/"]
+
+[[tool.mypy.overrides]]
+module = ["docker", "docker.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
