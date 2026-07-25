@@ -173,6 +173,8 @@ class PatchToolService:
                 params=req.get("params"),
                 json_body=req.get("json_body"),
                 data=req.get("data"),
+                follow_redirects=bool(req.get("follow_redirects", False)),
+                session_name=str(req.get("session_name", "default")),
             )
 
         extra = dict(oracle_kwargs or {})

@@ -32,6 +32,7 @@ class SandboxToolService:
         self.session: SandboxSession | None = None
         self.base_url_override = base_url_override
         self.oob_listener: LocalOOBListener | None = None
+        self._cookie_jars: dict[str, httpx.Cookies] = {}
 
     @property
     def active_base_url(self) -> str:
@@ -55,6 +56,7 @@ class SandboxToolService:
 
     async def stop_app(self) -> dict[str, Any]:
         """Stop and remove the active sandbox container and OOB listener."""
+        self._cookie_jars.clear()
         if self.oob_listener is not None:
             await self.oob_listener.stop()
             self.oob_listener = None
@@ -84,11 +86,18 @@ class SandboxToolService:
         json_body: dict[str, Any] | None = None,
         data: str | None = None,
         timeout_s: float = 10.0,
+        follow_redirects: bool = False,
+        session_name: str = "default",
     ) -> dict[str, Any]:
-        """Send an HTTP request to the target service and return status, headers, body, timing."""
+        """Send an HTTP request preserving per-session cookies and redirect history."""
         url = f"{self.active_base_url}/{path.lstrip('/')}"
+        jar = self._cookie_jars.setdefault(session_name, httpx.Cookies())
         start = time.monotonic()
-        async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout_s,
+            follow_redirects=follow_redirects,
+            cookies=jar,
+        ) as client:
             resp = await client.request(
                 method=method.upper(),
                 url=url,
@@ -97,11 +106,22 @@ class SandboxToolService:
                 json=json_body,
                 content=data.encode("utf-8") if data is not None else None,
             )
+            jar.update(client.cookies)
         elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
+        redirect_chain = [
+            {
+                "status_code": h.status_code,
+                "url": str(h.url),
+                "location": h.headers.get("location", ""),
+            }
+            for h in resp.history
+        ]
         return {
             "url": str(resp.url),
             "status_code": resp.status_code,
             "headers": dict(resp.headers),
+            "cookies": dict(jar.items()),
+            "redirect_chain": redirect_chain,
             "body": resp.text[:16384],
             "elapsed_ms": elapsed_ms,
         }
@@ -175,6 +195,8 @@ def create_sandbox_mcp_server(service: SandboxToolService | None = None) -> MCPS
         json_body: dict[str, Any] | None = None,
         data: str | None = None,
         timeout_s: float = 10.0,
+        follow_redirects: bool = False,
+        session_name: str = "default",
     ) -> dict[str, Any]:
         """Execute an HTTP probe request against the sandboxed target app."""
         return await svc.http_probe(
@@ -185,6 +207,8 @@ def create_sandbox_mcp_server(service: SandboxToolService | None = None) -> MCPS
             json_body=json_body,
             data=data,
             timeout_s=timeout_s,
+            follow_redirects=follow_redirects,
+            session_name=session_name,
         )
 
     @server.tool()
