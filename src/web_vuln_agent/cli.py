@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import secrets
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.table import Table
 
 from web_vuln_agent import __version__
+from web_vuln_agent.harness.orchestrator import AuditOrchestrator, OrchestratorConfig
+from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
+from web_vuln_agent.llm.tracer import ExecutionTracer
+from web_vuln_agent.mcp_servers.code_server import CodeToolService
+from web_vuln_agent.mcp_servers.sandbox_server import SandboxToolService
+from web_vuln_agent.reporting.report_md import write_markdown_report
 
 app = typer.Typer(
     name="web-vuln-agent",
@@ -18,10 +27,45 @@ app = typer.Typer(
 console = Console()
 
 
+def _default_models_config() -> Path:
+    pkg_root = Path(__file__).resolve().parents[2]
+    candidate = pkg_root / "configs" / "models.yaml"
+    return candidate if candidate.is_file() else Path("configs/models.yaml")
+
+
 @app.command()
 def version() -> None:
     """Print version information."""
     console.print(f"web-vuln-agent {__version__}")
+
+
+@app.command()
+def routes(
+    repo: Annotated[
+        Path, typer.Argument(exists=True, file_okay=False, help="Target repository path.")
+    ],
+) -> None:
+    """Inspect statically extracted routes, auth decorators, and sinks."""
+    code_svc = CodeToolService(repo)
+    items = code_svc.list_routes()
+    table = Table(title=f"Attack Surface Recon ({repo.name})")
+    table.add_column("Risk", justify="right", style="bold yellow")
+    table.add_column("Method", style="cyan")
+    table.add_column("Path", style="green")
+    table.add_column("Auth")
+    table.add_column("Suspected Vulns", style="magenta")
+    table.add_column("Location")
+
+    for item in items:
+        table.add_row(
+            f"{item['risk_score']:.1f}",
+            str(item["method"]),
+            str(item["path"]),
+            "yes" if item["has_auth"] else "no",
+            ", ".join(item["suspected_vulns"]) or "-",
+            f"{item['file_path']}:{item['line']}",
+        )
+    console.print(table)
 
 
 @app.command()
@@ -31,16 +75,53 @@ def scan(
     ],
     output: Annotated[Path, typer.Option("--output", "-o")] = Path("reports/audit_report.md"),
     model: Annotated[str, typer.Option("--model", "-m")] = "deepseek-chat",
+    models_config: Annotated[Path | None, typer.Option("--models-config")] = None,
+    base_url: Annotated[
+        str | None,
+        typer.Option("--base-url", help="Use an already running target URL instead of Docker."),
+    ] = None,
+    trace_dir: Annotated[Path, typer.Option("--trace-dir")] = Path("traces"),
     dry_run: Annotated[
-        bool, typer.Option("--dry-run", help="Run static recon only without sandbox.")
+        bool, typer.Option("--dry-run", help="Run static recon and audit without sandbox.")
+    ] = False,
+    no_patch: Annotated[
+        bool, typer.Option("--no-patch", help="Skip automated patch generation stage.")
     ] = False,
 ) -> None:
-    """Run full-repository vulnerability audit and verification."""
-    console.print(
-        f"[bold cyan]web-vuln-agent[/] scanning [green]{repo}[/] "
-        f"(model={model}, dry_run={dry_run}, output={output})"
+    """Run full-repository vulnerability audit, sandbox verification, and patching."""
+    cfg_path = models_config or _default_models_config()
+    registry = ModelRegistry.from_yaml(cfg_path)
+    spec = registry.get(model)
+    llm_client = AsyncLLMClient(spec)
+
+    run_id = f"run-{secrets.token_hex(4)}"
+    tracer = ExecutionTracer(run_id=run_id, trace_path=trace_dir / f"{run_id}.jsonl")
+    sandbox_svc = None if dry_run else SandboxToolService(base_url_override=base_url)
+    orchestrator = AuditOrchestrator(
+        repo_path=repo,
+        llm=llm_client,
+        sandbox_service=sandbox_svc,
+        tracer=tracer,
+        config=OrchestratorConfig(dry_run=dry_run, run_patch=not no_patch),
     )
-    raise typer.Exit(code=0)
+
+    async def _execute() -> None:
+        if sandbox_svc is not None and not base_url:
+            await sandbox_svc.start_app(str(repo))
+        try:
+            state = await orchestrator.run()
+            report_path = write_markdown_report(state, output)
+            console.print(
+                f"[bold green]Audit complete[/] run_id={state.run_id} "
+                f"confirmed={len(state.confirmed_vulns)} "
+                f"rejected={len(state.rejected_hypotheses)} "
+                f"report={report_path}"
+            )
+        finally:
+            if sandbox_svc is not None:
+                await sandbox_svc.stop_app()
+
+    asyncio.run(_execute())
 
 
 @app.command("pr-audit")
