@@ -186,19 +186,6 @@ class AuditOrchestrator:
                 oracle_context=self.config.oracle_context,
                 smoke_requests=self.config.smoke_requests,
                 test_command=self.config.test_command,
+                on_patch_applied=self.config.on_patch_applied,
             )
-            if patch_res.applied and self.config.on_patch_applied is not None:
-                await self.config.on_patch_applied()
-                # Re-run PoC & smoke tests against the reloaded service
-                poc_out = await self.patch_service.rerun_poc(
-                    poc_requests=vuln.poc_steps,
-                    vuln_type=vuln.hypothesis.vuln_type.value,
-                    oracle_kwargs=self.config.oracle_context,
-                )
-                test_out = await self.patch_service.run_tests(
-                    command=self.config.test_command,
-                    smoke_requests=self.config.smoke_requests,
-                )
-                patch_res.poc_blocked = bool(poc_out.get("poc_blocked", False))
-                patch_res.tests_passed = bool(test_out.get("passed", False))
             vuln.patch = patch_res

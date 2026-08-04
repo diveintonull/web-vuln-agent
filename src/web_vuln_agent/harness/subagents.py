@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from web_vuln_agent.harness.skills import SkillLoader
@@ -23,14 +25,38 @@ from web_vuln_agent.models import (
     VulnType,
 )
 
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+
 
 def _parse_json_response(text: str) -> dict[str, Any]:
-    """Parse JSON object returned by an LLM."""
+    """Resiliently parse a JSON object from raw or markdown-fenced LLM output."""
+    stripped = text.strip()
     try:
-        parsed = json.loads(text.strip())
-        return parsed if isinstance(parsed, dict) else {}
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
     except json.JSONDecodeError:
-        return {}
+        pass
+
+    fenced = _FENCED_JSON_RE.search(stripped)
+    if fenced:
+        try:
+            parsed = json.loads(fenced.group(1))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(stripped[start : end + 1])
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    return {}
 
 
 class StaticAuditAgent:
@@ -318,84 +344,113 @@ class PatchAgent:
         oracle_context: dict[str, Any] | None = None,
         smoke_requests: list[dict[str, Any]] | None = None,
         test_command: str = "",
+        max_attempts: int = 2,
+        on_patch_applied: Callable[[], Awaitable[None]] | None = None,
     ) -> PatchResult:
         file_path = vuln.hypothesis.file_path
         full_file = self.patch_service.repo_path / file_path
         file_content = full_file.read_text(encoding="utf-8") if full_file.is_file() else ""
+        feedback = ""
+        last_result = PatchResult(applied=False, regression_output="Patch generation did not run.")
 
-        prompt = (
-            "Generate a MINIMAL security patch that fixes the confirmed vulnerability without "
-            "breaking legitimate business functionality.\n"
-            "Return strictly JSON: {\"file_path\": str, \"old_text\": str, \"new_text\": str}.\n"
-            f"Confirmed Vulnerability: {vuln.hypothesis.title}\n"
-            f"Type: {vuln.hypothesis.vuln_type.value}\n"
-            f"Summary: {vuln.hypothesis.summary}\n"
-            f"Oracle Evidence: {vuln.oracle.evidence}\n"
-            f"Target File ({file_path}):\n```python\n{file_content}\n```"
-        )
-        resp = await self.llm.complete(
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You produce minimal, surgical security patches in strict JSON.",
-                },
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.0,
-            max_tokens=1500,
-        )
-        if self.tracer:
-            self.tracer.record(
-                actor="patch_agent",
-                event_type="llm_call",
-                arguments={"vuln_id": vuln.vuln_id},
-                tokens=resp.usage.total_tokens,
-                cost_usd=resp.usage.cost_usd,
-                latency_ms=resp.latency_ms,
+        for attempt in range(1, max_attempts + 1):
+            prompt = (
+                "Generate a MINIMAL security patch that fixes the confirmed vulnerability without "
+                "breaking legitimate business functionality.\n"
+                "Return strictly JSON: {\"file_path\": str, \"old_text\": str, \"new_text\": str}."
+                "\n"
+                f"Confirmed Vulnerability: {vuln.hypothesis.title}\n"
+                f"Type: {vuln.hypothesis.vuln_type.value}\n"
+                f"Summary: {vuln.hypothesis.summary}\n"
+                f"Oracle Evidence: {vuln.oracle.evidence}\n"
+                f"Target File ({file_path}):\n```python\n{file_content}\n```"
+            )
+            if feedback:
+                prompt += f"\n\nPrevious attempt ({attempt - 1}) failed: {feedback}\nFix it."
+
+            resp = await self.llm.complete(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "You produce minimal, surgical security patches in strict JSON.",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.0,
+                max_tokens=1500,
+            )
+            if self.tracer:
+                self.tracer.record(
+                    actor="patch_agent",
+                    event_type="llm_call",
+                    arguments={"vuln_id": vuln.vuln_id, "attempt": attempt},
+                    tokens=resp.usage.total_tokens,
+                    cost_usd=resp.usage.cost_usd,
+                    latency_ms=resp.latency_ms,
+                )
+
+            parsed = _parse_json_response(resp.content)
+            target_file = str(parsed.get("file_path", file_path))
+            old_text = str(parsed.get("old_text", ""))
+            new_text = str(parsed.get("new_text", ""))
+
+            if not old_text or old_text == new_text:
+                feedback = "Empty or no-op patch returned."
+                last_result = PatchResult(applied=False, regression_output=feedback)
+                continue
+
+            apply_out = self.patch_service.apply_patch(target_file, old_text, new_text)
+            if not apply_out.get("applied"):
+                feedback = str(apply_out.get("error", "apply_patch failed"))
+                last_result = PatchResult(applied=False, regression_output=feedback)
+                continue
+
+            if on_patch_applied is not None:
+                await on_patch_applied()
+
+            poc_out = await self.patch_service.rerun_poc(
+                poc_requests=vuln.poc_steps,
+                vuln_type=vuln.hypothesis.vuln_type.value,
+                oracle_kwargs=oracle_context,
+            )
+            test_out = await self.patch_service.run_tests(
+                command=test_command,
+                smoke_requests=smoke_requests,
             )
 
-        parsed = _parse_json_response(resp.content)
-        target_file = str(parsed.get("file_path", file_path))
-        old_text = str(parsed.get("old_text", ""))
-        new_text = str(parsed.get("new_text", ""))
+            poc_blocked = bool(poc_out.get("poc_blocked", False))
+            tests_passed = bool(test_out.get("passed", False))
+            last_result = PatchResult(
+                applied=True,
+                diff=str(apply_out.get("diff", "")),
+                files_changed=[target_file],
+                poc_blocked=poc_blocked,
+                tests_passed=tests_passed,
+                regression_output=str(test_out.get("output", "")),
+            )
+            if self.tracer:
+                self.tracer.record(
+                    actor="patch_agent",
+                    event_type="patch_result",
+                    tool_name="patch_server.apply_patch",
+                    arguments={
+                        "vuln_id": vuln.vuln_id,
+                        "file_path": target_file,
+                        "attempt": attempt,
+                    },
+                    result_summary={"poc_blocked": poc_blocked, "tests_passed": tests_passed},
+                    status="ok" if (poc_blocked and tests_passed) else "regression_failed",
+                )
 
-        if not old_text or old_text == new_text:
-            return PatchResult(applied=False, regression_output="Empty or no-op patch from LLM.")
+            if poc_blocked and tests_passed:
+                return last_result
 
-        apply_out = self.patch_service.apply_patch(target_file, old_text, new_text)
-        if not apply_out.get("applied"):
-            return PatchResult(
-                applied=False,
-                regression_output=str(apply_out.get("error", "apply_patch failed")),
+            # Roll back failed patch before next attempt (or final return)
+            self.patch_service.revert_patch()
+            last_result.applied = False
+            feedback = (
+                f"poc_blocked={poc_blocked}, tests_passed={tests_passed}, "
+                f"output={test_out.get('output', '')[:300]}"
             )
 
-        poc_out = await self.patch_service.rerun_poc(
-            poc_requests=vuln.poc_steps,
-            vuln_type=vuln.hypothesis.vuln_type.value,
-            oracle_kwargs=oracle_context,
-        )
-        test_out = await self.patch_service.run_tests(
-            command=test_command,
-            smoke_requests=smoke_requests,
-        )
-
-        poc_blocked = bool(poc_out.get("poc_blocked", False))
-        tests_passed = bool(test_out.get("passed", False))
-        result = PatchResult(
-            applied=True,
-            diff=str(apply_out.get("diff", "")),
-            files_changed=[target_file],
-            poc_blocked=poc_blocked,
-            tests_passed=tests_passed,
-            regression_output=str(test_out.get("output", "")),
-        )
-        if self.tracer:
-            self.tracer.record(
-                actor="patch_agent",
-                event_type="patch_result",
-                tool_name="patch_server.apply_patch",
-                arguments={"vuln_id": vuln.vuln_id, "file_path": target_file},
-                result_summary={"poc_blocked": poc_blocked, "tests_passed": tests_passed},
-                status="ok" if (poc_blocked and tests_passed) else "regression_failed",
-            )
-        return result
+        return last_result
