@@ -8,6 +8,7 @@ dependencies = [
     "docker>=7.2.0",
     "httpx>=0.29.0",
     "mcp>=2.3.0",
+    "openai>=3.63.0",
     "pydantic>=2.7.0",
     "pyyaml>=6.0.1",
     "rich>=13.7.0",

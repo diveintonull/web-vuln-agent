@@ -1,0 +1,41 @@
+# Model registry and token pricing (USD per 1M tokens) for cross-model benchmarking.
+# API keys are read strictly from environment variables specified by api_key_env.
+
+usd_to_cny: 7.25
+
+models:
+  deepseek-chat:
+    provider: deepseek
+    model_id: deepseek-chat
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    input_price_per_1m_usd: 0.27
+    output_price_per_1m_usd: 1.10
+    max_context_tokens: 64000
+
+  deepseek-reasoner:
+    provider: deepseek
+    model_id: deepseek-reasoner
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    input_price_per_1m_usd: 0.55
+    output_price_per_1m_usd: 2.19
+    max_context_tokens: 64000
+
+  qwen-max:
+    provider: qwen
+    model_id: qwen-max
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    input_price_per_1m_usd: 0.40
+    output_price_per_1m_usd: 1.20
+    max_context_tokens: 32000
+
+  claude-sonnet:
+    provider: anthropic-compatible
+    model_id: claude-sonnet-4-20250514
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    input_price_per_1m_usd: 3.00
+    output_price_per_1m_usd: 15.00
+    max_context_tokens: 200000
