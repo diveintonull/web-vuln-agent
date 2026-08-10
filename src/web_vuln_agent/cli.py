@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from web_vuln_agent import __version__
+from web_vuln_agent.config import load_dotenv_file
 from web_vuln_agent.harness.orchestrator import AuditOrchestrator, OrchestratorConfig
 from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
 from web_vuln_agent.llm.tracer import ExecutionTracer
@@ -89,6 +90,7 @@ def scan(
     ] = False,
 ) -> None:
     """Run full-repository vulnerability audit, sandbox verification, and patching."""
+    load_dotenv_file()
     cfg_path = models_config or _default_models_config()
     registry = ModelRegistry.from_yaml(cfg_path)
     spec = registry.get(model)
