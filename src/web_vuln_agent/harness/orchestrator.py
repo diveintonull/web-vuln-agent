@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from web_vuln_agent.harness.checkpoint import CheckpointStore
 from web_vuln_agent.harness.skills import SkillLoader
 from web_vuln_agent.harness.subagents import (
     ExploitVerifierAgent,
@@ -47,6 +48,7 @@ class AuditOrchestrator:
         patch_service: PatchToolService | None = None,
         skill_loader: SkillLoader | None = None,
         tracer: ExecutionTracer | None = None,
+        checkpoint_store: CheckpointStore | None = None,
         config: OrchestratorConfig | None = None,
     ) -> None:
         self.repo_path = repo_path.resolve()
@@ -59,6 +61,7 @@ class AuditOrchestrator:
         )
         self.skill_loader = skill_loader or SkillLoader()
         self.tracer = tracer
+        self.checkpoint_store = checkpoint_store
 
         self.static_agent = StaticAuditAgent(
             llm=self.llm,
@@ -83,12 +86,17 @@ class AuditOrchestrator:
             tracer=self.tracer,
         )
 
-    def _transition(self, state: TaskState, next_stage: Stage) -> None:
-        prev = state.stage
-        state.stage = next_stage
+    def _save_checkpoint(self, state: TaskState) -> None:
         state.total_tokens = self.llm.total_usage.total_tokens
         state.total_cost_usd = self.llm.total_usage.cost_usd
         state.touch()
+        if self.checkpoint_store is not None:
+            self.checkpoint_store.save(state)
+
+    def _transition(self, state: TaskState, next_stage: Stage) -> None:
+        prev = state.stage
+        state.stage = next_stage
+        self._save_checkpoint(state)
         if self.tracer:
             self.tracer.record(
                 actor="orchestrator",
@@ -103,6 +111,9 @@ class AuditOrchestrator:
         if state is None:
             run_id = self.tracer.run_id if self.tracer else f"run-{secrets.token_hex(4)}"
             state = TaskState(run_id=run_id, repo_path=str(self.repo_path))
+        elif state.stage == Stage.FAILED:
+            state.stage = CheckpointStore.resolve_resume_stage(state)
+        self._save_checkpoint(state)
 
         try:
             if state.stage == Stage.RECON:
@@ -159,6 +170,7 @@ class AuditOrchestrator:
             hyps = await self.static_agent.audit_target(candidate)
             state.hypotheses.extend(hyps)
             candidate.audited = True
+            self._save_checkpoint(state)
 
     async def _run_dynamic_verify(self, state: TaskState) -> None:
         if self.verifier_agent is None:
@@ -176,6 +188,7 @@ class AuditOrchestrator:
                 state.confirmed_vulns.append(confirmed)
             else:
                 state.rejected_hypotheses.append(hyp)
+            self._save_checkpoint(state)
 
     async def _run_patch_and_regress(self, state: TaskState) -> None:
         for vuln in state.confirmed_vulns:
@@ -189,3 +202,4 @@ class AuditOrchestrator:
                 on_patch_applied=self.config.on_patch_applied,
             )
             vuln.patch = patch_res
+            self._save_checkpoint(state)

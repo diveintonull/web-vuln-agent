@@ -13,6 +13,7 @@ from rich.table import Table
 
 from web_vuln_agent import __version__
 from web_vuln_agent.config import load_dotenv_file
+from web_vuln_agent.harness.checkpoint import CheckpointStore
 from web_vuln_agent.harness.orchestrator import AuditOrchestrator, OrchestratorConfig
 from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
 from web_vuln_agent.llm.tracer import ExecutionTracer
@@ -98,12 +99,14 @@ def scan(
 
     run_id = f"run-{secrets.token_hex(4)}"
     tracer = ExecutionTracer(run_id=run_id, trace_path=trace_dir / f"{run_id}.jsonl")
+    checkpoint_store = CheckpointStore()
     sandbox_svc = None if dry_run else SandboxToolService(base_url_override=base_url)
     orchestrator = AuditOrchestrator(
         repo_path=repo,
         llm=llm_client,
         sandbox_service=sandbox_svc,
         tracer=tracer,
+        checkpoint_store=checkpoint_store,
         config=OrchestratorConfig(dry_run=dry_run, run_patch=not no_patch),
     )
 
@@ -143,10 +146,50 @@ def pr_audit(
 def resume(
     run_id: Annotated[str, typer.Argument(help="Previous run ID under .agent_workspace/.")],
     workspace: Annotated[Path, typer.Option("--workspace", "-w")] = Path(".agent_workspace"),
+    output: Annotated[Path, typer.Option("--output", "-o")] = Path("reports/audit_report.md"),
+    model: Annotated[str, typer.Option("--model", "-m")] = "deepseek-chat",
+    models_config: Annotated[Path | None, typer.Option("--models-config")] = None,
+    base_url: Annotated[str | None, typer.Option("--base-url")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
 ) -> None:
     """Resume an interrupted audit run from its latest checkpoint."""
-    console.print(f"[bold cyan]resume[/] run_id={run_id} workspace={workspace}")
-    raise typer.Exit(code=0)
+    load_dotenv_file()
+    store = CheckpointStore(workspace_root=workspace)
+    if not store.exists(run_id):
+        console.print(f"[bold red]Checkpoint not found[/] for run_id={run_id} in {workspace}")
+        raise typer.Exit(code=1)
+
+    state = store.load(run_id)
+    cfg_path = models_config or _default_models_config()
+    spec = ModelRegistry.from_yaml(cfg_path).get(model)
+    llm_client = AsyncLLMClient(spec)
+    tracer = ExecutionTracer(run_id=run_id, trace_path=workspace / run_id / "trace.jsonl")
+    sandbox_svc = None if dry_run else SandboxToolService(base_url_override=base_url)
+    orchestrator = AuditOrchestrator(
+        repo_path=Path(state.repo_path),
+        llm=llm_client,
+        sandbox_service=sandbox_svc,
+        tracer=tracer,
+        checkpoint_store=store,
+        config=OrchestratorConfig(dry_run=dry_run),
+    )
+
+    async def _execute() -> None:
+        if sandbox_svc is not None and not base_url:
+            await sandbox_svc.start_app(state.repo_path)
+        try:
+            updated = await orchestrator.run(state=state)
+            report_path = write_markdown_report(updated, output)
+            console.print(
+                f"[bold green]Resumed run complete[/] run_id={updated.run_id} "
+                f"stage={updated.stage.value} confirmed={len(updated.confirmed_vulns)} "
+                f"report={report_path}"
+            )
+        finally:
+            if sandbox_svc is not None:
+                await sandbox_svc.stop_app()
+
+    asyncio.run(_execute())
 
 
 if __name__ == "__main__":
