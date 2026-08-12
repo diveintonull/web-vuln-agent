@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from web_vuln_agent.harness.checkpoint import CheckpointStore
+from web_vuln_agent.harness.context_manager import ContextManager
 from web_vuln_agent.harness.skills import SkillLoader
 from web_vuln_agent.harness.subagents import (
     ExploitVerifierAgent,
@@ -49,6 +50,7 @@ class AuditOrchestrator:
         skill_loader: SkillLoader | None = None,
         tracer: ExecutionTracer | None = None,
         checkpoint_store: CheckpointStore | None = None,
+        context_manager: ContextManager | None = None,
         config: OrchestratorConfig | None = None,
     ) -> None:
         self.repo_path = repo_path.resolve()
@@ -62,6 +64,7 @@ class AuditOrchestrator:
         self.skill_loader = skill_loader or SkillLoader()
         self.tracer = tracer
         self.checkpoint_store = checkpoint_store
+        self.context_manager = context_manager or ContextManager()
 
         self.static_agent = StaticAuditAgent(
             llm=self.llm,
@@ -91,6 +94,11 @@ class AuditOrchestrator:
         state.total_cost_usd = self.llm.total_usage.cost_usd
         state.touch()
         if self.checkpoint_store is not None:
+            if self.context_manager.notes_path is None:
+                self.context_manager.notes_path = (
+                    self.checkpoint_store.run_dir(state.run_id) / "notes.md"
+                )
+            self.context_manager.sync_notes(state)
             self.checkpoint_store.save(state)
 
     def _transition(self, state: TaskState, next_stage: Stage) -> None:
