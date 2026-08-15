@@ -35,6 +35,9 @@ _SINK_PATTERNS: dict[str, tuple[str, ...]] = {
         "http.get",
         "http.post",
         "http.newrequest",
+        "axios.get",
+        "axios.post",
+        "fetch",
     ),
     "exec": (
         "os.system",
@@ -44,6 +47,7 @@ _SINK_PATTERNS: dict[str, tuple[str, ...]] = {
         "subprocess.call",
         "subprocess.check_output",
         "exec.command",
+        "child_process.exec",
         "eval",
         "exec",
     ),
@@ -58,6 +62,8 @@ _SINK_PATTERNS: dict[str, tuple[str, ...]] = {
         "os.readfile",
         "ioutil.readfile",
         "os.open",
+        "fs.readfile",
+        "fs.readfilesync",
     ),
     "template": (
         "render_template_string",
