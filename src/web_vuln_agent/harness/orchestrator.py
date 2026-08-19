@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from web_vuln_agent.analysis.diff_impact import DiffImpactAnalyzer
+from web_vuln_agent.harness.checkpoint import CheckpointStore
+from web_vuln_agent.harness.context_manager import ContextManager
 from web_vuln_agent.harness.skills import SkillLoader
 from web_vuln_agent.harness.subagents import (
     ExploitVerifierAgent,
@@ -25,6 +28,10 @@ from web_vuln_agent.models import Stage, TaskState
 @dataclass
 class OrchestratorConfig:
     dry_run: bool = False
+    mode: str = "full"
+    base_ref: str | None = None
+    head_ref: str | None = None
+    diff_text: str | None = None
     max_candidates: int = 20
     max_verify_rounds: int = 4
     run_patch: bool = True
@@ -47,6 +54,8 @@ class AuditOrchestrator:
         patch_service: PatchToolService | None = None,
         skill_loader: SkillLoader | None = None,
         tracer: ExecutionTracer | None = None,
+        checkpoint_store: CheckpointStore | None = None,
+        context_manager: ContextManager | None = None,
         config: OrchestratorConfig | None = None,
     ) -> None:
         self.repo_path = repo_path.resolve()
@@ -59,6 +68,8 @@ class AuditOrchestrator:
         )
         self.skill_loader = skill_loader or SkillLoader()
         self.tracer = tracer
+        self.checkpoint_store = checkpoint_store
+        self.context_manager = context_manager or ContextManager()
 
         self.static_agent = StaticAuditAgent(
             llm=self.llm,
@@ -83,12 +94,22 @@ class AuditOrchestrator:
             tracer=self.tracer,
         )
 
-    def _transition(self, state: TaskState, next_stage: Stage) -> None:
-        prev = state.stage
-        state.stage = next_stage
+    def _save_checkpoint(self, state: TaskState) -> None:
         state.total_tokens = self.llm.total_usage.total_tokens
         state.total_cost_usd = self.llm.total_usage.cost_usd
         state.touch()
+        if self.checkpoint_store is not None:
+            if self.context_manager.notes_path is None:
+                self.context_manager.notes_path = (
+                    self.checkpoint_store.run_dir(state.run_id) / "notes.md"
+                )
+            self.context_manager.sync_notes(state)
+            self.checkpoint_store.save(state)
+
+    def _transition(self, state: TaskState, next_stage: Stage) -> None:
+        prev = state.stage
+        state.stage = next_stage
+        self._save_checkpoint(state)
         if self.tracer:
             self.tracer.record(
                 actor="orchestrator",
@@ -102,7 +123,16 @@ class AuditOrchestrator:
         """Execute full or resumed audit pipeline."""
         if state is None:
             run_id = self.tracer.run_id if self.tracer else f"run-{secrets.token_hex(4)}"
-            state = TaskState(run_id=run_id, repo_path=str(self.repo_path))
+            state = TaskState(
+                run_id=run_id,
+                repo_path=str(self.repo_path),
+                mode=self.config.mode,
+                base_ref=self.config.base_ref,
+                head_ref=self.config.head_ref,
+            )
+        elif state.stage == Stage.FAILED:
+            state.stage = CheckpointStore.resolve_resume_stage(state)
+        self._save_checkpoint(state)
 
         try:
             if state.stage == Stage.RECON:
@@ -140,13 +170,25 @@ class AuditOrchestrator:
             raise
 
     async def _run_recon(self, state: TaskState) -> None:
-        targets = self.code_service.slicer.build_candidate_targets()
+        if self.config.mode == "pr":
+            analyzer = DiffImpactAnalyzer(self.code_service.index, self.code_service.slicer)
+            diff_text = self.config.diff_text
+            if diff_text is None:
+                diff_text = analyzer.get_git_diff(
+                    self.repo_path,
+                    base_ref=self.config.base_ref or "main",
+                    head_ref=self.config.head_ref or "HEAD",
+                )
+            targets = analyzer.find_impacted_targets(diff_text)
+        else:
+            targets = self.code_service.slicer.build_candidate_targets()
         state.candidates = targets[: self.config.max_candidates]
         if self.tracer:
             self.tracer.record(
                 actor="orchestrator",
                 event_type="recon_summary",
                 result_summary={
+                    "mode": self.config.mode,
                     "total_routes": len(targets),
                     "selected_candidates": len(state.candidates),
                 },
@@ -159,6 +201,7 @@ class AuditOrchestrator:
             hyps = await self.static_agent.audit_target(candidate)
             state.hypotheses.extend(hyps)
             candidate.audited = True
+            self._save_checkpoint(state)
 
     async def _run_dynamic_verify(self, state: TaskState) -> None:
         if self.verifier_agent is None:
@@ -176,6 +219,7 @@ class AuditOrchestrator:
                 state.confirmed_vulns.append(confirmed)
             else:
                 state.rejected_hypotheses.append(hyp)
+            self._save_checkpoint(state)
 
     async def _run_patch_and_regress(self, state: TaskState) -> None:
         for vuln in state.confirmed_vulns:
@@ -189,3 +233,4 @@ class AuditOrchestrator:
                 on_patch_applied=self.config.on_patch_applied,
             )
             vuln.patch = patch_res
+            self._save_checkpoint(state)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 from pathlib import Path
 from typing import Annotated
@@ -12,11 +13,14 @@ from rich.console import Console
 from rich.table import Table
 
 from web_vuln_agent import __version__
+from web_vuln_agent.config import load_dotenv_file
+from web_vuln_agent.harness.checkpoint import CheckpointStore
 from web_vuln_agent.harness.orchestrator import AuditOrchestrator, OrchestratorConfig
 from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
 from web_vuln_agent.llm.tracer import ExecutionTracer
 from web_vuln_agent.mcp_servers.code_server import CodeToolService
 from web_vuln_agent.mcp_servers.sandbox_server import SandboxToolService
+from web_vuln_agent.reporting.github_pr import build_pr_review_payload, post_pr_review
 from web_vuln_agent.reporting.report_md import write_markdown_report
 
 app = typer.Typer(
@@ -89,6 +93,7 @@ def scan(
     ] = False,
 ) -> None:
     """Run full-repository vulnerability audit, sandbox verification, and patching."""
+    load_dotenv_file()
     cfg_path = models_config or _default_models_config()
     registry = ModelRegistry.from_yaml(cfg_path)
     spec = registry.get(model)
@@ -96,12 +101,14 @@ def scan(
 
     run_id = f"run-{secrets.token_hex(4)}"
     tracer = ExecutionTracer(run_id=run_id, trace_path=trace_dir / f"{run_id}.jsonl")
+    checkpoint_store = CheckpointStore()
     sandbox_svc = None if dry_run else SandboxToolService(base_url_override=base_url)
     orchestrator = AuditOrchestrator(
         repo_path=repo,
         llm=llm_client,
         sandbox_service=sandbox_svc,
         tracer=tracer,
+        checkpoint_store=checkpoint_store,
         config=OrchestratorConfig(dry_run=dry_run, run_patch=not no_patch),
     )
 
@@ -131,20 +138,105 @@ def pr_audit(
     ],
     base: Annotated[str, typer.Option("--base", help="Base git ref.")] = "main",
     head: Annotated[str, typer.Option("--head", help="Head git ref.")] = "HEAD",
+    model: Annotated[str, typer.Option("--model", "-m")] = "deepseek-chat",
+    models_config: Annotated[Path | None, typer.Option("--models-config")] = None,
+    output: Annotated[Path, typer.Option("--output", "-o")] = Path("reports/pr_review.json"),
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    github_repo: Annotated[str | None, typer.Option("--github-repo")] = None,
+    pr_number: Annotated[int | None, typer.Option("--pr-number")] = None,
 ) -> None:
     """Run incremental audit scoped to routes impacted by a git diff."""
-    console.print(f"[bold cyan]pr-audit[/] repo={repo} range={base}..{head}")
-    raise typer.Exit(code=0)
+    load_dotenv_file()
+    cfg_path = models_config or _default_models_config()
+    spec = ModelRegistry.from_yaml(cfg_path).get(model)
+    llm_client = AsyncLLMClient(spec)
+    run_id = f"pr-{secrets.token_hex(4)}"
+    tracer = ExecutionTracer(run_id=run_id, trace_path=Path("traces") / f"{run_id}.jsonl")
+    sandbox_svc = None if dry_run else SandboxToolService()
+    orchestrator = AuditOrchestrator(
+        repo_path=repo,
+        llm=llm_client,
+        sandbox_service=sandbox_svc,
+        tracer=tracer,
+        checkpoint_store=CheckpointStore(),
+        config=OrchestratorConfig(
+            dry_run=dry_run,
+            mode="pr",
+            base_ref=base,
+            head_ref=head,
+        ),
+    )
+
+    async def _execute() -> None:
+        if sandbox_svc is not None:
+            await sandbox_svc.start_app(str(repo))
+        try:
+            state = await orchestrator.run()
+            payload = build_pr_review_payload(state)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            console.print(
+                f"[bold green]PR audit complete[/] impacted={len(state.candidates)} "
+                f"confirmed={len(state.confirmed_vulns)} payload={output}"
+            )
+            if github_repo and pr_number is not None:
+                await post_pr_review(github_repo, pr_number, payload)
+                console.print(f"[cyan]Posted review to {github_repo}#{pr_number}[/]")
+        finally:
+            if sandbox_svc is not None:
+                await sandbox_svc.stop_app()
+
+    asyncio.run(_execute())
 
 
 @app.command()
 def resume(
     run_id: Annotated[str, typer.Argument(help="Previous run ID under .agent_workspace/.")],
     workspace: Annotated[Path, typer.Option("--workspace", "-w")] = Path(".agent_workspace"),
+    output: Annotated[Path, typer.Option("--output", "-o")] = Path("reports/audit_report.md"),
+    model: Annotated[str, typer.Option("--model", "-m")] = "deepseek-chat",
+    models_config: Annotated[Path | None, typer.Option("--models-config")] = None,
+    base_url: Annotated[str | None, typer.Option("--base-url")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
 ) -> None:
     """Resume an interrupted audit run from its latest checkpoint."""
-    console.print(f"[bold cyan]resume[/] run_id={run_id} workspace={workspace}")
-    raise typer.Exit(code=0)
+    load_dotenv_file()
+    store = CheckpointStore(workspace_root=workspace)
+    if not store.exists(run_id):
+        console.print(f"[bold red]Checkpoint not found[/] for run_id={run_id} in {workspace}")
+        raise typer.Exit(code=1)
+
+    state = store.load(run_id)
+    cfg_path = models_config or _default_models_config()
+    spec = ModelRegistry.from_yaml(cfg_path).get(model)
+    llm_client = AsyncLLMClient(spec)
+    tracer = ExecutionTracer(run_id=run_id, trace_path=workspace / run_id / "trace.jsonl")
+    sandbox_svc = None if dry_run else SandboxToolService(base_url_override=base_url)
+    orchestrator = AuditOrchestrator(
+        repo_path=Path(state.repo_path),
+        llm=llm_client,
+        sandbox_service=sandbox_svc,
+        tracer=tracer,
+        checkpoint_store=store,
+        config=OrchestratorConfig(dry_run=dry_run),
+    )
+
+    async def _execute() -> None:
+        if sandbox_svc is not None and not base_url:
+            await sandbox_svc.start_app(state.repo_path)
+        try:
+            updated = await orchestrator.run(state=state)
+            report_path = write_markdown_report(updated, output)
+            console.print(
+                f"[bold green]Resumed run complete[/] run_id={updated.run_id} "
+                f"stage={updated.stage.value} confirmed={len(updated.confirmed_vulns)} "
+                f"report={report_path}"
+            )
+        finally:
+            if sandbox_svc is not None:
+                await sandbox_svc.stop_app()
+
+    asyncio.run(_execute())
 
 
 if __name__ == "__main__":

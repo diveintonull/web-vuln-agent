@@ -1,0 +1,52 @@
+name: "web-vuln-agent PR Incremental Security Audit"
+description: "Run Tree-sitter incremental route slicing, sandbox PoC verification, and minimal patch suggestions on Pull Requests."
+
+inputs:
+  base-ref:
+    description: "Base git ref for PR diff calculation"
+    required: false
+    default: "origin/main"
+  head-ref:
+    description: "Head git ref for PR diff calculation"
+    required: false
+    default: "HEAD"
+  model:
+    description: "Model name configured in configs/models.yaml"
+    required: false
+    default: "deepseek-chat"
+  dry-run:
+    description: "Run static incremental audit without Docker sandbox verification"
+    required: false
+    default: "false"
+  post-review:
+    description: "Post confirmed findings as GitHub PR review comments"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v4
+
+    - name: Install web-vuln-agent
+      shell: bash
+      run: uv sync --frozen --no-dev
+
+    - name: Run incremental PR audit
+      shell: bash
+      run: |
+        ARGS=(
+          pr-audit .
+          --base "${{ inputs.base-ref }}"
+          --head "${{ inputs.head-ref }}"
+          --model "${{ inputs.model }}"
+          --output reports/pr_review.json
+        )
+        if [ "${{ inputs.dry-run }}" = "true" ]; then
+          ARGS+=(--dry-run)
+        fi
+        if [ "${{ inputs.post-review }}" = "true" ] && [ -n "${{ github.event.pull_request.number }}" ]; then
+          ARGS+=(--github-repo "${{ github.repository }}" --pr-number "${{ github.event.pull_request.number }}")
+        fi
+        uv run web-vuln-agent "${ARGS[@]}"

@@ -5,6 +5,12 @@ from __future__ import annotations
 from collections import deque
 from pathlib import Path
 
+from web_vuln_agent.analysis.multilang import (
+    GoASTParser,
+    JavaScriptASTParser,
+    extract_go_routes,
+    extract_js_routes,
+)
 from web_vuln_agent.analysis.parser import (
     ParsedFile,
     ParsedFunction,
@@ -44,6 +50,8 @@ class RepositoryIndex:
     def __init__(self, repo_root: Path) -> None:
         self.repo_root = repo_root.resolve()
         self._py_parser = PythonASTParser()
+        self._go_parser = GoASTParser()
+        self._js_parser = JavaScriptASTParser()
         self.files: dict[str, ParsedFile] = {}
         self.module_to_file: dict[str, str] = {}
         self.functions_by_key: dict[str, ParsedFunction] = {}
@@ -61,6 +69,18 @@ class RepositoryIndex:
             if any(part in _IGNORED_DIRS for part in path.parts):
                 continue
             parsed = self._py_parser.parse_file(path, relative_to=self.repo_root)
+            self._register_parsed_file(parsed)
+
+        for path in sorted(self.repo_root.rglob("*.go")):
+            if any(part in _IGNORED_DIRS for part in path.parts):
+                continue
+            parsed = self._go_parser.parse_file(path, relative_to=self.repo_root)
+            self._register_parsed_file(parsed)
+
+        for path in sorted(self.repo_root.rglob("*.js")):
+            if any(part in _IGNORED_DIRS for part in path.parts):
+                continue
+            parsed = self._js_parser.parse_file(path, relative_to=self.repo_root)
             self._register_parsed_file(parsed)
 
         return self
@@ -83,7 +103,12 @@ class RepositoryIndex:
             if fn.qualname != fn.name:
                 self.functions_by_name.setdefault(fn.qualname, []).append(fn)
 
-        self.routes.extend(extract_python_routes(parsed))
+        if parsed.language == "python":
+            self.routes.extend(extract_python_routes(parsed))
+        elif parsed.language == "go":
+            self.routes.extend(extract_go_routes(parsed))
+        elif parsed.language == "javascript":
+            self.routes.extend(extract_js_routes(parsed))
 
     @staticmethod
     def _path_to_module(rel_path: str) -> str:

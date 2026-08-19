@@ -11,6 +11,8 @@ from typing import Any, Protocol
 import yaml  # type: ignore[import-untyped]
 from openai import AsyncOpenAI
 
+from web_vuln_agent.config import load_dotenv_file
+
 
 @dataclass
 class ModelSpec:
@@ -115,6 +117,7 @@ class AsyncLLMClient:
         self.spec = spec
         self.model_name = spec.name
         self.total_usage = LLMUsage()
+        load_dotenv_file()
         resolved_key = api_key or os.environ.get(spec.api_key_env, "")
         self._client = client or AsyncOpenAI(
             api_key=resolved_key or "EMPTY",
