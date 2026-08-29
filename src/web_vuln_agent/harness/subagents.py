@@ -189,6 +189,21 @@ class ExploitVerifierAgent:
         self.tracer = tracer
         self.max_rounds = max_rounds
 
+    @staticmethod
+    def _fingerprint_steps(steps: list[dict[str, Any]]) -> str:
+        normalized = [
+            {
+                "method": str(s.get("method", "GET")).upper(),
+                "path": str(s.get("path", "/")),
+                "params": s.get("params") or {},
+                "json_body": s.get("json_body"),
+                "data": s.get("data"),
+                "session_name": str(s.get("session_name", "default")),
+            }
+            for s in steps
+        ]
+        return json.dumps(normalized, sort_keys=True)
+
     async def verify_hypothesis(
         self,
         hypothesis: VulnHypothesis,
@@ -197,12 +212,54 @@ class ExploitVerifierAgent:
         ctx = dict(oracle_context or {})
         candidate_steps = list(hypothesis.poc_requests)
         history: list[dict[str, Any]] = []
+        seen_fingerprints: set[str] = set()
+        duplicate_strikes = 0
 
         for round_idx in range(1, self.max_rounds + 1):
             if not candidate_steps:
                 candidate_steps = await self._propose_next_steps(hypothesis, history, round_idx)
                 if not candidate_steps:
                     break
+
+            fp = self._fingerprint_steps(candidate_steps)
+            if fp in seen_fingerprints:
+                duplicate_strikes += 1
+                if self.tracer:
+                    self.tracer.record(
+                        actor="exploit_verifier",
+                        event_type="loop_guard",
+                        arguments={
+                            "hypothesis_id": hypothesis.hypothesis_id,
+                            "round": round_idx,
+                            "duplicate_strikes": duplicate_strikes,
+                        },
+                        status="warning",
+                        metadata={"loop_detected": True},
+                    )
+                if duplicate_strikes >= 2:
+                    history.append(
+                        {
+                            "round": round_idx,
+                            "oracle_evidence": (
+                                "Aborted verification after repeated identical payloads "
+                                "(E3_EXPLOIT_LOOP guard)."
+                            ),
+                        }
+                    )
+                    break
+                history.append(
+                    {
+                        "round": round_idx,
+                        "warning": (
+                            "Duplicate HTTP probe sequence rejected. Propose a meaningfully "
+                            "different parameter, session, or payload, or return empty list."
+                        ),
+                    }
+                )
+                candidate_steps = []
+                continue
+
+            seen_fingerprints.add(fp)
 
             last_resp: dict[str, Any] = {}
             executed_steps: list[dict[str, Any]] = []
