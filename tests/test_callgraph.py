@@ -101,3 +101,37 @@ def test_slice_token_budget_truncation(vuln_flask_app_path: Path) -> None:
 
     tight_slice = slicer.slice_route(route, max_depth=3, max_tokens=150)
     assert "truncated due to token budget" in tight_slice.code_bundle
+
+
+def test_fastapi_depends_auth_included_in_slice(tmp_path: Path) -> None:
+    (tmp_path / "auth.py").write_text(
+        """
+def get_current_user(token: str = ""):
+    return {"id": 1, "role": "user"}
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "api.py").write_text(
+        """
+from fastapi import APIRouter, Depends
+from auth import get_current_user
+
+router = APIRouter(prefix="/v1")
+
+@router.get("/records/{record_id}")
+async def read_record(record_id: int, user=Depends(get_current_user)):
+    return {"id": record_id, "caller": user["id"]}
+""",
+        encoding="utf-8",
+    )
+
+    index = RepositoryIndex(tmp_path).build()
+    slicer = CallGraphSlicer(index)
+    assert len(index.routes) == 1
+    route = index.routes[0]
+    assert route.path == "/v1/records/{record_id}"
+    assert "Depends(get_current_user)" in route.auth_decorators
+
+    sliced = slicer.slice_route(route)
+    assert sliced.has_auth is True
+    assert "auth.py::get_current_user" in sliced.chain

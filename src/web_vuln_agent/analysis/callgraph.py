@@ -164,11 +164,13 @@ class CallGraphSlicer:
                     if t_key not in visited:
                         queue.append((target, depth + 1))
 
-            # Also pull in custom auth/middleware decorators referenced on entry handlers
+            # Also pull in custom auth/middleware decorators and FastAPI Depends() callables
             if depth == 0:
-                for dec in fn.decorators:
-                    dec_name = dec.lstrip("@").split("(")[0].strip()
-                    for target in self._resolve_call(fn, dec_name):
+                extra_symbols = [
+                    dec.lstrip("@").split("(")[0].strip() for dec in fn.decorators
+                ] + list(fn.dependencies)
+                for sym_name in extra_symbols:
+                    for target in self._resolve_call(fn, sym_name):
                         t_key = f"{target.file_path}::{target.qualname}"
                         if t_key not in visited:
                             queue.append((target, depth + 1))
