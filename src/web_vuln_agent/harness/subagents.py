@@ -388,11 +388,13 @@ class PatchAgent:
         code_service: CodeToolService,
         patch_service: PatchToolService,
         tracer: ExecutionTracer | None = None,
+        max_changed_lines: int = 50,
     ) -> None:
         self.llm = llm
         self.code_service = code_service
         self.patch_service = patch_service
         self.tracer = tracer
+        self.max_changed_lines = max_changed_lines
 
     async def generate_and_verify_patch(
         self,
@@ -453,6 +455,17 @@ class PatchAgent:
 
             if not old_text or old_text == new_text:
                 feedback = "Empty or no-op patch returned."
+                last_result = PatchResult(applied=False, regression_output=feedback)
+                continue
+
+            changed_lines = abs(len(new_text.splitlines()) - len(old_text.splitlines())) + max(
+                len(old_text.splitlines()), len(new_text.splitlines())
+            )
+            if changed_lines > self.max_changed_lines:
+                feedback = (
+                    f"Patch scope too large ({changed_lines} lines > limit "
+                    f"{self.max_changed_lines}). Keep the security fix minimal and surgical."
+                )
                 last_result = PatchResult(applied=False, regression_output=feedback)
                 continue
 

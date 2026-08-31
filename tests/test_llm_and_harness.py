@@ -12,11 +12,19 @@ from web_vuln_agent.harness import (
     AuditOrchestrator,
     ExploitVerifierAgent,
     OrchestratorConfig,
+    PatchAgent,
     SkillLoader,
 )
 from web_vuln_agent.llm import ExecutionTracer, LLMResponse, LLMUsage, ModelRegistry, load_trace
-from web_vuln_agent.mcp_servers import SandboxToolService
-from web_vuln_agent.models import Confidence, Stage, VulnHypothesis, VulnType
+from web_vuln_agent.mcp_servers import CodeToolService, PatchToolService, SandboxToolService
+from web_vuln_agent.models import (
+    Confidence,
+    ConfirmedVuln,
+    OracleResult,
+    Stage,
+    VulnHypothesis,
+    VulnType,
+)
 from web_vuln_agent.reporting import render_markdown_report, write_markdown_report
 
 
@@ -286,3 +294,44 @@ async def test_exploit_verifier_aborts_on_repeated_payload_loop(tmp_path: Path) 
     finally:
         server.close()
         await server.wait_closed()
+
+
+async def test_patch_agent_rejects_oversized_invasive_rewrite(
+    vuln_flask_app_path: Path,
+    tmp_path: Path,
+) -> None:
+    repo_copy = tmp_path / "repo"
+    shutil.copytree(vuln_flask_app_path, repo_copy)
+
+    oversized_patch = json.dumps(
+        {
+            "file_path": "routes/orders.py",
+            "old_text": "    return jsonify({\"order\": order})",
+            "new_text": "\n".join(f"    # rewritten line {i}" for i in range(40)),
+        }
+    )
+    llm = ScriptedMockLLM([oversized_patch])
+    patch_agent = PatchAgent(
+        llm=llm,
+        code_service=CodeToolService(repo_copy),
+        patch_service=PatchToolService(repo_copy),
+        max_changed_lines=15,
+    )
+    vuln = ConfirmedVuln(
+        vuln_id="v-size",
+        hypothesis=VulnHypothesis(
+            hypothesis_id="h-size",
+            target_id="t1",
+            vuln_type=VulnType.IDOR,
+            title="IDOR",
+            summary="Missing owner check",
+            file_path="routes/orders.py",
+            line=25,
+            trigger_path="GET /api/orders/102",
+        ),
+        oracle=OracleResult(confirmed=True, oracle_type="idor", evidence="confirmed"),
+    )
+
+    res = await patch_agent.generate_and_verify_patch(vuln, max_attempts=1)
+    assert res.applied is False
+    assert "Patch scope too large" in res.regression_output
