@@ -19,6 +19,7 @@ _ROUTE_DECORATOR_RE = re.compile(
 )
 _STRING_LITERAL_RE = re.compile(r"""['"]([^'"]*)['"]""")
 _METHODS_KW_RE = re.compile(r"methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]")
+_DEPENDS_CALL_RE = re.compile(r"Depends\s*\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)")
 _AUTH_DECORATOR_HINTS = (
     "auth",
     "login",
@@ -28,6 +29,8 @@ _AUTH_DECORATOR_HINTS = (
     "role",
     "admin",
     "authenticated",
+    "current_user",
+    "session",
 )
 
 
@@ -57,6 +60,7 @@ class ParsedFunction:
     signature: str
     source: str
     decorators: list[str] = field(default_factory=list)
+    dependencies: list[str] = field(default_factory=list)
     parameters: list[str] = field(default_factory=list)
     calls: list[ParsedCall] = field(default_factory=list)
     class_name: str | None = None
@@ -162,6 +166,12 @@ class PythonASTParser:
 
         body_node = node.child_by_field_name("body")
         calls = self._extract_calls(body_node, source_bytes) if body_node else []
+        dep_sources = [params_text, *decorators]
+        dependencies: list[str] = []
+        for src in dep_sources:
+            for dep in _DEPENDS_CALL_RE.findall(src):
+                if dep not in dependencies:
+                    dependencies.append(dep)
 
         parsed.functions.append(
             ParsedFunction(
@@ -173,6 +183,7 @@ class PythonASTParser:
                 signature=signature,
                 source=full_source,
                 decorators=decorators,
+                dependencies=dependencies,
                 parameters=params,
                 calls=calls,
                 class_name=class_stack[-1] if class_stack else None,
@@ -309,6 +320,11 @@ def extract_python_routes(parsed: ParsedFile) -> list[RouteInfo]:
             for dec in fn.decorators
             if any(hint in dec.lower() for hint in _AUTH_DECORATOR_HINTS)
         ]
+        for dep in fn.dependencies:
+            if any(hint in dep.lower() for hint in _AUTH_DECORATOR_HINTS):
+                marker = f"Depends({dep})"
+                if marker not in auth_decorators:
+                    auth_decorators.append(marker)
         for dec in fn.decorators:
             match = _ROUTE_DECORATOR_RE.match(dec)
             if not match:
