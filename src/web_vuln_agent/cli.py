@@ -10,6 +10,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
 
 from web_vuln_agent import __version__
@@ -20,6 +21,7 @@ from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
 from web_vuln_agent.llm.tracer import ExecutionTracer
 from web_vuln_agent.mcp_servers.code_server import CodeToolService
 from web_vuln_agent.mcp_servers.sandbox_server import SandboxToolService
+from web_vuln_agent.models import TaskState
 from web_vuln_agent.reporting.github_pr import build_pr_review_payload, post_pr_review
 from web_vuln_agent.reporting.report_md import write_markdown_report
 
@@ -35,6 +37,20 @@ def _default_models_config() -> Path:
     pkg_root = Path(__file__).resolve().parents[2]
     candidate = pkg_root / "configs" / "models.yaml"
     return candidate if candidate.is_file() else Path("configs/models.yaml")
+
+
+def _print_audit_summary(state: TaskState, output_label: str) -> None:
+    table = Table(title=f"Audit Summary ({state.run_id})", show_header=False)
+    table.add_column("Metric", style="bold cyan")
+    table.add_column("Value")
+    table.add_row("Repository", state.repo_path)
+    table.add_row("Mode / Stage", f"{state.mode} / {state.stage.value}")
+    table.add_row("Candidate Routes", str(len(state.candidates)))
+    table.add_row("Confirmed Vulnerabilities", f"[bold red]{len(state.confirmed_vulns)}[/]")
+    table.add_row("Rejected Hypotheses", str(len(state.rejected_hypotheses)))
+    table.add_row("Total Tokens / Cost", f"{state.total_tokens:,} / ${state.total_cost_usd:.4f}")
+    table.add_row("Artifact", output_label)
+    console.print(table)
 
 
 @app.command()
@@ -54,15 +70,23 @@ def routes(
     items = code_svc.list_routes()
     table = Table(title=f"Attack Surface Recon ({repo.name})")
     table.add_column("Risk", justify="right", style="bold yellow")
+    table.add_column("Lang", style="blue")
     table.add_column("Method", style="cyan")
     table.add_column("Path", style="green")
     table.add_column("Auth")
     table.add_column("Suspected Vulns", style="magenta")
     table.add_column("Location")
 
+    route_langs = {
+        (r.file_path, r.start_line, r.path): r.language for r in code_svc.index.routes
+    }
     for item in items:
+        lang = route_langs.get(
+            (str(item["file_path"]), int(item["line"]), str(item["path"])), "python"
+        )
         table.add_row(
             f"{item['risk_score']:.1f}",
+            lang,
             str(item["method"]),
             str(item["path"]),
             "yes" if item["has_auth"] else "no",
@@ -70,6 +94,62 @@ def routes(
             f"{item['file_path']}:{item['line']}",
         )
     console.print(table)
+
+
+@app.command()
+def runs(
+    workspace: Annotated[Path, typer.Option("--workspace", "-w")] = Path(".agent_workspace"),
+) -> None:
+    """List saved audit checkpoints available for resume."""
+    store = CheckpointStore(workspace_root=workspace)
+    run_ids = store.list_runs()
+    if not run_ids:
+        console.print(Panel(f"No checkpoints found in [bold]{workspace}[/]", title="Workspaces"))
+        return
+
+    table = Table(title=f"Saved Checkpoints ({workspace})")
+    table.add_column("Run ID", style="cyan")
+    table.add_column("Mode")
+    table.add_column("Stage", style="yellow")
+    table.add_column("Confirmed", justify="right")
+    table.add_column("Repository")
+    for rid in run_ids:
+        st = store.load(rid)
+        table.add_row(
+            st.run_id,
+            st.mode,
+            st.stage.value,
+            str(len(st.confirmed_vulns)),
+            st.repo_path,
+        )
+    console.print(table)
+
+
+@app.command("eval-traces")
+def eval_traces(
+    traces_dir: Annotated[
+        Path, typer.Argument(exists=True, file_okay=False, help="Directory of JSONL traces.")
+    ],
+    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
+) -> None:
+    """Analyze JSONL execution traces and cluster E1-E5 bad-case patterns."""
+    from eval.badcase_analyzer import BadCaseAnalyzer
+
+    analyzer = BadCaseAnalyzer()
+    report = analyzer.analyze_directory(traces_dir)
+
+    table = Table(title=f"Bad Case Taxonomy ({traces_dir})")
+    table.add_column("Category", style="bold magenta")
+    table.add_column("Count", justify="right")
+    table.add_column("Share (%)", justify="right", style="yellow")
+    for cat, count in report.counts.items():
+        table.add_row(cat, str(count), f"{report.percentages.get(cat, 0.0):.1f}%")
+    console.print(table)
+
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(analyzer.render_markdown(report), encoding="utf-8")
+        console.print(f"[green]Saved taxonomy report to {output}[/]")
 
 
 @app.command()
@@ -96,9 +176,13 @@ def scan(
     load_dotenv_file()
     cfg_path = models_config or _default_models_config()
     registry = ModelRegistry.from_yaml(cfg_path)
-    spec = registry.get(model)
-    llm_client = AsyncLLMClient(spec)
+    try:
+        spec = registry.get(model)
+    except KeyError as exc:
+        console.print(f"[bold red]Model configuration error:[/] {exc}")
+        raise typer.Exit(code=1) from exc
 
+    llm_client = AsyncLLMClient(spec)
     run_id = f"run-{secrets.token_hex(4)}"
     tracer = ExecutionTracer(run_id=run_id, trace_path=trace_dir / f"{run_id}.jsonl")
     checkpoint_store = CheckpointStore()
@@ -118,12 +202,7 @@ def scan(
         try:
             state = await orchestrator.run()
             report_path = write_markdown_report(state, output)
-            console.print(
-                f"[bold green]Audit complete[/] run_id={state.run_id} "
-                f"confirmed={len(state.confirmed_vulns)} "
-                f"rejected={len(state.rejected_hypotheses)} "
-                f"report={report_path}"
-            )
+            _print_audit_summary(state, str(report_path))
         finally:
             if sandbox_svc is not None:
                 await sandbox_svc.stop_app()
@@ -175,10 +254,7 @@ def pr_audit(
             payload = build_pr_review_payload(state)
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-            console.print(
-                f"[bold green]PR audit complete[/] impacted={len(state.candidates)} "
-                f"confirmed={len(state.confirmed_vulns)} payload={output}"
-            )
+            _print_audit_summary(state, str(output))
             if github_repo and pr_number is not None:
                 await post_pr_review(github_repo, pr_number, payload)
                 console.print(f"[cyan]Posted review to {github_repo}#{pr_number}[/]")
@@ -227,11 +303,7 @@ def resume(
         try:
             updated = await orchestrator.run(state=state)
             report_path = write_markdown_report(updated, output)
-            console.print(
-                f"[bold green]Resumed run complete[/] run_id={updated.run_id} "
-                f"stage={updated.stage.value} confirmed={len(updated.confirmed_vulns)} "
-                f"report={report_path}"
-            )
+            _print_audit_summary(updated, str(report_path))
         finally:
             if sandbox_svc is not None:
                 await sandbox_svc.stop_app()
