@@ -13,5 +13,5 @@ jobs:
       - uses: astral-sh/setup-uv@v4
       - run: uv sync --all-groups
       - run: uv run ruff check .
-      - run: uv run mypy src tests
+      - run: uv run mypy src eval tests
       - run: uv run pytest
