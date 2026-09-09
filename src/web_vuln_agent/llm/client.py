@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from dataclasses import dataclass, field
@@ -46,11 +47,19 @@ class LLMUsage:
 
 
 @dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class LLMResponse:
     content: str
     model: str
     usage: LLMUsage = field(default_factory=LLMUsage)
     latency_ms: float = 0.0
+    tool_calls: list[ToolCall] = field(default_factory=list)
     raw_tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -67,6 +76,8 @@ class LLMClientProtocol(Protocol):
         temperature: float = 0.0,
         max_tokens: int = 2048,
         response_format: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
     ) -> LLMResponse: ...
 
 
@@ -131,6 +142,8 @@ class AsyncLLMClient:
         temperature: float = 0.0,
         max_tokens: int = 2048,
         response_format: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
     ) -> LLMResponse:
         kwargs: dict[str, Any] = {
             "model": self.spec.model_id,
@@ -140,6 +153,9 @@ class AsyncLLMClient:
         }
         if response_format is not None:
             kwargs["response_format"] = response_format
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = tool_choice or "auto"
 
         start = time.monotonic()
         completion = await self._client.chat.completions.create(**kwargs)
@@ -147,6 +163,30 @@ class AsyncLLMClient:
 
         choice = completion.choices[0]
         content = choice.message.content or ""
+
+        parsed_tool_calls: list[ToolCall] = []
+        raw_tool_calls: list[dict[str, Any]] = []
+        for tc in choice.message.tool_calls or []:
+            fn = getattr(tc, "function", None)
+            if fn is None:
+                continue
+            raw_args = getattr(fn, "arguments", "{}") or "{}"
+            try:
+                args_dict = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                if not isinstance(args_dict, dict):
+                    args_dict = {}
+            except json.JSONDecodeError:
+                args_dict = {}
+            tc_id = str(getattr(tc, "id", ""))
+            tc_name = str(getattr(fn, "name", ""))
+            parsed_tool_calls.append(ToolCall(id=tc_id, name=tc_name, arguments=args_dict))
+            raw_tool_calls.append(
+                {
+                    "id": tc_id,
+                    "type": "function",
+                    "function": {"name": tc_name, "arguments": json.dumps(args_dict)},
+                }
+            )
 
         raw_usage = completion.usage
         prompt_tokens = int(raw_usage.prompt_tokens) if raw_usage else 0
@@ -168,4 +208,6 @@ class AsyncLLMClient:
             model=self.spec.model_id,
             usage=usage,
             latency_ms=latency_ms,
+            tool_calls=parsed_tool_calls,
+            raw_tool_calls=raw_tool_calls,
         )
