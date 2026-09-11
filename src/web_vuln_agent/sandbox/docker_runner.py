@@ -34,6 +34,7 @@ class SandboxConfig:
     tmpfs_size: str = "64m"
     drop_all_caps: bool = True
     disable_outbound: bool = True
+    allow_host_oob: bool = True
     canary_secret_path: str = "/tmp/canary_secret"
     extra_env: dict[str, str] = field(default_factory=dict)
 
@@ -47,6 +48,8 @@ class SandboxSession:
     base_url: str
     canary_secret: str
     repo_path: str
+    dockerfile: str = "Dockerfile"
+    gateway_ip: str = "127.0.0.1"
 
 
 class DockerSandboxRunner:
@@ -100,6 +103,8 @@ class DockerSandboxRunner:
         }
         if self.config.drop_all_caps:
             kwargs["cap_drop"] = ["ALL"]
+        if self.config.allow_host_oob:
+            kwargs["extra_hosts"] = {"host.docker.internal": "host-gateway"}
         return kwargs
 
     async def start(self, repo_path: Path, dockerfile: str = "Dockerfile") -> SandboxSession:
@@ -138,8 +143,7 @@ class DockerSandboxRunner:
             container = await asyncio.to_thread(self.client.containers.run, **kwargs)
             await asyncio.to_thread(container.reload)
 
-            host_port = self._extract_host_port(container)
-            base_url = f"http://127.0.0.1:{host_port}"
+            base_url, gateway_ip = self._extract_endpoint(container, network.name)
 
             # Seed canary file inside container tmpfs for file-read / RCE oracle checks
             await asyncio.to_thread(
@@ -161,6 +165,8 @@ class DockerSandboxRunner:
                 base_url=base_url,
                 canary_secret=canary_secret,
                 repo_path=str(resolved_repo),
+                dockerfile=dockerfile,
+                gateway_ip=gateway_ip,
             )
         except Exception as exc:
             await self._safe_cleanup(container=container, network=network)
@@ -195,13 +201,35 @@ class DockerSandboxRunner:
         finally:
             await self.stop(sess)
 
-    def _extract_host_port(self, container: Any) -> int:
+    def _extract_endpoint(self, container: Any, network_name: str) -> tuple[str, str]:
+        """Resolve reachable base URL and bridge gateway IP for the running container."""
+        net_settings = container.attrs.get("NetworkSettings", {})
+        networks = net_settings.get("Networks", {})
+        net_info: dict[str, Any] = networks.get(network_name) or next(iter(networks.values()), {})
+        container_ip = str(net_info.get("IPAddress", ""))
+        gateway_ip = str(net_info.get("Gateway", "")) or "127.0.0.1"
+
+        # Prefer container bridge IP on internal networks (where host NAT mapping is inactive)
+        if self.config.disable_outbound and container_ip:
+            return f"http://{container_ip}:{self.config.container_port}", gateway_ip
+
         port_key = f"{self.config.container_port}/tcp"
-        ports = container.attrs.get("NetworkSettings", {}).get("Ports", {})
-        bindings = ports.get(port_key)
-        if not bindings or not bindings[0].get("HostPort"):
-            raise SandboxError(f"Container {container.id} did not bind port {port_key}")
-        return int(bindings[0]["HostPort"])
+        bindings = net_settings.get("Ports", {}).get(port_key)
+        if bindings and bindings[0].get("HostPort"):
+            host_port = int(bindings[0]["HostPort"])
+            return f"http://127.0.0.1:{host_port}", gateway_ip
+
+        if container_ip:
+            return f"http://{container_ip}:{self.config.container_port}", gateway_ip
+
+        raise SandboxError(f"Container {container.id} did not expose port {port_key} or bridge IP")
+
+    async def rebuild_and_restart(self, session: SandboxSession) -> SandboxSession:
+        """Rebuild the target image after a source patch and launch a fresh isolated container."""
+        repo_path = Path(session.repo_path)
+        dockerfile = session.dockerfile
+        await self.stop(session)
+        return await self.start(repo_path, dockerfile=dockerfile)
 
     async def _wait_until_healthy(self, base_url: str) -> None:
         health_url = f"{base_url.rstrip('/')}/{self.config.health_path.lstrip('/')}"
