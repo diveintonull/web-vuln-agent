@@ -19,7 +19,9 @@ from web_vuln_agent.harness.subagents import (
 )
 from web_vuln_agent.llm.client import LLMClientProtocol
 from web_vuln_agent.llm.tracer import ExecutionTracer
+from web_vuln_agent.mcp_servers.client import MCPStdioClient, MCPToolRouter
 from web_vuln_agent.mcp_servers.code_server import CodeToolService
+from web_vuln_agent.mcp_servers.guard_proxy import MCPGuardClient
 from web_vuln_agent.mcp_servers.patch_server import PatchToolService
 from web_vuln_agent.mcp_servers.sandbox_server import SandboxToolService
 from web_vuln_agent.models import Stage, TaskState
@@ -56,6 +58,8 @@ class AuditOrchestrator:
         tracer: ExecutionTracer | None = None,
         checkpoint_store: CheckpointStore | None = None,
         context_manager: ContextManager | None = None,
+        guard_client: MCPGuardClient | None = None,
+        stdio_clients: dict[str, MCPStdioClient] | None = None,
         config: OrchestratorConfig | None = None,
     ) -> None:
         self.repo_path = repo_path.resolve()
@@ -70,18 +74,30 @@ class AuditOrchestrator:
         self.tracer = tracer
         self.checkpoint_store = checkpoint_store
         self.context_manager = context_manager or ContextManager()
+        self.guard_client = guard_client or MCPGuardClient(tracer=self.tracer)
+        self.tool_router = MCPToolRouter(
+            code_service=self.code_service,
+            sandbox_service=self.sandbox_service,
+            patch_service=self.patch_service,
+            guard_client=self.guard_client,
+            stdio_clients=stdio_clients,
+        )
 
         self.static_agent = StaticAuditAgent(
             llm=self.llm,
             code_service=self.code_service,
             skill_loader=self.skill_loader,
             tracer=self.tracer,
+            tool_router=self.tool_router,
+            context_manager=self.context_manager,
         )
         self.verifier_agent = (
             ExploitVerifierAgent(
                 llm=self.llm,
                 sandbox_service=self.sandbox_service,
                 tracer=self.tracer,
+                tool_router=self.tool_router,
+                context_manager=self.context_manager,
                 max_rounds=self.config.max_verify_rounds,
             )
             if self.sandbox_service is not None
@@ -92,6 +108,8 @@ class AuditOrchestrator:
             code_service=self.code_service,
             patch_service=self.patch_service,
             tracer=self.tracer,
+            tool_router=self.tool_router,
+            context_manager=self.context_manager,
         )
 
     def _save_checkpoint(self, state: TaskState) -> None:
@@ -198,7 +216,8 @@ class AuditOrchestrator:
         for candidate in state.candidates:
             if candidate.audited:
                 continue
-            hyps = await self.static_agent.audit_target(candidate)
+            notes = self.context_manager.render_notes(state)
+            hyps = await self.static_agent.audit_target(candidate, notes_text=notes)
             state.hypotheses.extend(hyps)
             candidate.audited = True
             self._save_checkpoint(state)
@@ -212,8 +231,9 @@ class AuditOrchestrator:
         for hyp in state.hypotheses:
             if hyp.hypothesis_id in already_verified:
                 continue
+            notes = self.context_manager.render_notes(state)
             confirmed = await self.verifier_agent.verify_hypothesis(
-                hyp, oracle_context=self.config.oracle_context
+                hyp, oracle_context=self.config.oracle_context, notes_text=notes
             )
             if confirmed is not None:
                 state.confirmed_vulns.append(confirmed)

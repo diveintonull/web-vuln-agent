@@ -34,6 +34,8 @@ class FlakyLLM:
         temperature: float = 0.0,
         max_tokens: int = 2048,
         response_format: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
     ) -> LLMResponse:
         self.call_count += 1
         if self.fail_on_call == self.call_count:

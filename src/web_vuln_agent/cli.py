@@ -187,13 +187,21 @@ def scan(
     tracer = ExecutionTracer(run_id=run_id, trace_path=trace_dir / f"{run_id}.jsonl")
     checkpoint_store = CheckpointStore()
     sandbox_svc = None if dry_run else SandboxToolService(base_url_override=base_url)
+    async def _reload_sandbox() -> None:
+        if sandbox_svc is not None and sandbox_svc.session is not None:
+            await sandbox_svc.restart_app()
+
     orchestrator = AuditOrchestrator(
         repo_path=repo,
         llm=llm_client,
         sandbox_service=sandbox_svc,
         tracer=tracer,
         checkpoint_store=checkpoint_store,
-        config=OrchestratorConfig(dry_run=dry_run, run_patch=not no_patch),
+        config=OrchestratorConfig(
+            dry_run=dry_run,
+            run_patch=not no_patch,
+            on_patch_applied=_reload_sandbox if (sandbox_svc and not base_url) else None,
+        ),
     )
 
     async def _execute() -> None:

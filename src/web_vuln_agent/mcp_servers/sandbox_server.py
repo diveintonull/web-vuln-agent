@@ -67,10 +67,25 @@ class SandboxToolService:
             return {"stopped": True, "session_id": sid}
         return {"stopped": False, "reason": "no active session"}
 
-    async def start_oob_listener(self, host: str = "127.0.0.1") -> dict[str, Any]:
-        """Start a local OOB HTTP callback listener for SSRF verification."""
+    async def restart_app(self) -> dict[str, Any]:
+        """Rebuild and restart the active Docker sandbox container after applying a patch."""
+        self._cookie_jars.clear()
+        if self.session is None:
+            return {"restarted": False, "reason": "no managed container session"}
+        self.session = await self.runner.rebuild_and_restart(self.session)
+        return {
+            "restarted": True,
+            "session_id": self.session.session_id,
+            "base_url": self.session.base_url,
+        }
+
+    async def start_oob_listener(self, host: str = "") -> dict[str, Any]:
+        """Start a local OOB HTTP callback listener reachable from the target sandbox."""
+        bind_host = host or (
+            self.session.gateway_ip if self.session is not None else "127.0.0.1"
+        )
         if self.oob_listener is None:
-            self.oob_listener = LocalOOBListener(host=host)
+            self.oob_listener = LocalOOBListener(host=bind_host)
             await self.oob_listener.start()
         return {
             "base_url": self.oob_listener.base_url,
