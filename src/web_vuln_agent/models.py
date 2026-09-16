@@ -58,6 +58,18 @@ class SinkHit(BaseModel):
     file_path: str
     line: int
     function_name: str = ""
+    is_parameterized: bool = False
+    tainted: bool = False
+
+
+class TaintFlow(BaseModel):
+    source: str
+    sink_category: str
+    sink_expression: str
+    file_path: str
+    line: int
+    function_name: str = ""
+    path_vars: list[str] = Field(default_factory=list)
 
 
 class RouteInfo(BaseModel):
@@ -77,6 +89,7 @@ class CallSlice(BaseModel):
     route: RouteInfo
     chain: list[str] = Field(default_factory=list)
     sinks: list[SinkHit] = Field(default_factory=list)
+    taint_flows: list[TaintFlow] = Field(default_factory=list)
     code_bundle: str = ""
     estimated_tokens: int = 0
     has_auth: bool = False

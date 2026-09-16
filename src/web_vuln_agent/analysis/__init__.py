@@ -29,6 +29,7 @@ from web_vuln_agent.analysis.sinks import (
     infer_suspected_vulns,
     score_candidate,
 )
+from web_vuln_agent.analysis.taint import PythonTaintAnalyzer
 
 __all__ = [
     "CallGraphSlicer",
@@ -41,6 +42,7 @@ __all__ = [
     "ParsedFunction",
     "ParsedImport",
     "PythonASTParser",
+    "PythonTaintAnalyzer",
     "RepositoryIndex",
     "detect_sinks_in_function",
     "estimate_tokens",

@@ -22,7 +22,8 @@ from web_vuln_agent.analysis.sinks import (
     infer_suspected_vulns,
     score_candidate,
 )
-from web_vuln_agent.models import CallSlice, CandidateTarget, RouteInfo, SinkHit
+from web_vuln_agent.analysis.taint import PythonTaintAnalyzer
+from web_vuln_agent.models import CallSlice, CandidateTarget, RouteInfo, SinkHit, TaintFlow
 
 _IGNORED_DIRS = {
     ".git",
@@ -129,6 +130,7 @@ class CallGraphSlicer:
 
     def __init__(self, index: RepositoryIndex) -> None:
         self.index = index
+        self._py_taint = PythonTaintAnalyzer()
 
     def slice_route(
         self,
@@ -175,15 +177,23 @@ class CallGraphSlicer:
                         if t_key not in visited:
                             queue.append((target, depth + 1))
 
+        chain_fns = [visited[key] for key in order]
         sinks: list[SinkHit] = []
-        for key in order:
-            sinks.extend(detect_sinks_in_function(visited[key]))
+        for fn in chain_fns:
+            sinks.extend(detect_sinks_in_function(fn))
 
-        bundle, files_included = self._render_bundle(order, visited, max_tokens=max_tokens)
+        taint_flows: list[TaintFlow] = []
+        if route.language == "python":
+            taint_flows = self._py_taint.analyze_chain(route, chain_fns, sinks)
+
+        bundle, files_included = self._render_bundle(
+            order, visited, taint_flows=taint_flows, max_tokens=max_tokens
+        )
         return CallSlice(
             route=route,
             chain=order,
             sinks=sinks,
+            taint_flows=taint_flows,
             code_bundle=bundle,
             estimated_tokens=estimate_tokens(bundle),
             has_auth=bool(route.auth_decorators),
@@ -207,7 +217,13 @@ class CallGraphSlicer:
                     has_auth=call_slice.has_auth,
                 )
             )
-        targets.sort(key=lambda t: t.risk_score, reverse=True)
+        targets.sort(
+            key=lambda t: (
+                -t.risk_score,
+                t.route.path in ("/health", "/healthz", "/metrics"),
+                t.route.path,
+            )
+        )
         return targets
 
     def _resolve_import_module(self, caller_file: str, module: str, level: int) -> str:
@@ -292,12 +308,26 @@ class CallGraphSlicer:
         self,
         order: list[str],
         visited: dict[str, ParsedFunction],
+        *,
+        taint_flows: list[TaintFlow] | None = None,
         max_tokens: int,
     ) -> tuple[str, list[str]]:
         sections: list[str] = []
         files_included: list[str] = []
         used_tokens = 0
         grouped: dict[str, list[ParsedFunction]] = {}
+
+        if taint_flows:
+            flow_lines = ["# === Static Taint Flow Hints ==="]
+            for flow in taint_flows:
+                chain_str = " -> ".join(flow.path_vars)
+                flow_lines.append(
+                    f"# [{flow.sink_category}] {flow.source} ({chain_str}) "
+                    f"-> {flow.file_path}:{flow.line} ({flow.sink_expression[:80]})"
+                )
+            flow_block = "\n".join(flow_lines)
+            sections.append(flow_block)
+            used_tokens += estimate_tokens(flow_block)
 
         for key in order:
             fn = visited[key]
