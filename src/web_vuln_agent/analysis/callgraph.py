@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from collections import deque
 from pathlib import Path
 
@@ -22,7 +23,8 @@ from web_vuln_agent.analysis.sinks import (
     infer_suspected_vulns,
     score_candidate,
 )
-from web_vuln_agent.models import CallSlice, CandidateTarget, RouteInfo, SinkHit
+from web_vuln_agent.analysis.taint import PythonTaintAnalyzer
+from web_vuln_agent.models import CallSlice, CandidateTarget, RouteInfo, SinkHit, TaintFlow
 
 _IGNORED_DIRS = {
     ".git",
@@ -54,6 +56,7 @@ class RepositoryIndex:
         self._js_parser = JavaScriptASTParser()
         self.files: dict[str, ParsedFile] = {}
         self.module_to_file: dict[str, str] = {}
+        self.go_pkg_files: dict[str, list[str]] = {}
         self.functions_by_key: dict[str, ParsedFunction] = {}
         self.functions_by_name: dict[str, list[ParsedFunction]] = {}
         self.routes: list[RouteInfo] = []
@@ -61,6 +64,7 @@ class RepositoryIndex:
     def build(self) -> RepositoryIndex:
         self.files.clear()
         self.module_to_file.clear()
+        self.go_pkg_files.clear()
         self.functions_by_key.clear()
         self.functions_by_name.clear()
         self.routes.clear()
@@ -94,6 +98,18 @@ class RepositoryIndex:
         self.module_to_file[module_name] = rel
         if module_name.endswith(".__init__"):
             self.module_to_file[module_name.removesuffix(".__init__")] = rel
+
+        if parsed.language == "go":
+            pkg_dir = posixpath.dirname(rel) or "."
+            self.go_pkg_files.setdefault(pkg_dir, []).append(rel)
+            if pkg_dir != ".":
+                leaf = posixpath.basename(pkg_dir)
+                self.go_pkg_files.setdefault(leaf, []).append(rel)
+        elif parsed.language == "javascript":
+            no_ext = rel.removesuffix(".js").removesuffix(".mjs")
+            self.module_to_file[no_ext] = rel
+            if no_ext.endswith("/index"):
+                self.module_to_file[no_ext.removesuffix("/index")] = rel
 
         for fn in parsed.functions:
             fn.file_path = rel
@@ -129,6 +145,7 @@ class CallGraphSlicer:
 
     def __init__(self, index: RepositoryIndex) -> None:
         self.index = index
+        self._py_taint = PythonTaintAnalyzer()
 
     def slice_route(
         self,
@@ -137,6 +154,16 @@ class CallGraphSlicer:
         max_tokens: int = 6000,
     ) -> CallSlice:
         entry = self.index.get_function(route.file_path, route.handler_name)
+        if entry is None:
+            # Handle routes registered in main.go / app.js referencing imported handler functions
+            matches = self.index.find_symbol(route.handler_name)
+            same_lang = [
+                m for m in matches if self.index.files[m.file_path].language == route.language
+            ]
+            if len(same_lang) == 1:
+                entry = same_lang[0]
+            elif same_lang:
+                entry = same_lang[0]
         if entry is None:
             return CallSlice(
                 route=route,
@@ -175,15 +202,23 @@ class CallGraphSlicer:
                         if t_key not in visited:
                             queue.append((target, depth + 1))
 
+        chain_fns = [visited[key] for key in order]
         sinks: list[SinkHit] = []
-        for key in order:
-            sinks.extend(detect_sinks_in_function(visited[key]))
+        for fn in chain_fns:
+            sinks.extend(detect_sinks_in_function(fn))
 
-        bundle, files_included = self._render_bundle(order, visited, max_tokens=max_tokens)
+        taint_flows: list[TaintFlow] = []
+        if route.language == "python":
+            taint_flows = self._py_taint.analyze_chain(route, chain_fns, sinks)
+
+        bundle, files_included = self._render_bundle(
+            order, visited, taint_flows=taint_flows, max_tokens=max_tokens
+        )
         return CallSlice(
             route=route,
             chain=order,
             sinks=sinks,
+            taint_flows=taint_flows,
             code_bundle=bundle,
             estimated_tokens=estimate_tokens(bundle),
             has_auth=bool(route.auth_decorators),
@@ -207,7 +242,13 @@ class CallGraphSlicer:
                     has_auth=call_slice.has_auth,
                 )
             )
-        targets.sort(key=lambda t: t.risk_score, reverse=True)
+        targets.sort(
+            key=lambda t: (
+                -t.risk_score,
+                t.route.path in ("/health", "/healthz", "/metrics"),
+                t.route.path,
+            )
+        )
         return targets
 
     def _resolve_import_module(self, caller_file: str, module: str, level: int) -> str:
@@ -246,6 +287,18 @@ class CallGraphSlicer:
         local_match = self.index.get_function(caller.file_path, callee)
         if local_match is not None:
             return [local_match]
+
+        # 1b. Go same-package and imported package resolution
+        if parsed_file.language == "go":
+            go_targets = self._resolve_go_call(parsed_file, callee)
+            if go_targets:
+                return go_targets
+
+        # 1c. JavaScript CommonJS / ES relative module resolution
+        if parsed_file.language == "javascript":
+            js_targets = self._resolve_js_call(parsed_file, callee)
+            if js_targets:
+                return js_targets
 
         # 2. Direct or relative imported symbol (from [.]module import func [as alias])
         base_name = callee.split(".")[0]
@@ -288,16 +341,78 @@ class CallGraphSlicer:
             return candidates
         return []
 
+    def _resolve_go_call(self, parsed_file: ParsedFile, callee: str) -> list[ParsedFunction]:
+        """Resolve Go calls within the same package directory or imported local packages."""
+        pkg_dir = posixpath.dirname(parsed_file.file_path) or "."
+        if "." not in callee:
+            for sibling in self.index.go_pkg_files.get(pkg_dir, []):
+                fn = self.index.get_function(sibling, callee)
+                if fn is not None:
+                    return [fn]
+            return []
+
+        pkg_alias, fn_name = callee.split(".", 1)
+        fn_short = fn_name.split(".")[-1]
+        for imp in parsed_file.imports:
+            if pkg_alias in imp.names:
+                imp_path = imp.module.strip("/")
+                # Match suffix against indexed Go package directories
+                for indexed_pkg, files in self.index.go_pkg_files.items():
+                    if imp_path == indexed_pkg or imp_path.endswith(f"/{indexed_pkg}"):
+                        for fp in files:
+                            fn = self.index.get_function(fp, fn_short)
+                            if fn is not None:
+                                return [fn]
+        return []
+
+    def _resolve_js_call(self, parsed_file: ParsedFile, callee: str) -> list[ParsedFunction]:
+        """Resolve JavaScript calls across CommonJS require() and ES module relative imports."""
+        base_dir = posixpath.dirname(parsed_file.file_path)
+        base_name = callee.split(".")[0]
+        for imp in parsed_file.imports:
+            if not imp.is_relative:
+                continue
+            norm_mod = posixpath.normpath(posixpath.join(base_dir, imp.module)).removeprefix("./")
+            target_file = self.index.module_to_file.get(
+                norm_mod
+            ) or self.index.module_to_file.get(norm_mod.removesuffix(".js"))
+            if not target_file:
+                continue
+            if callee in imp.names:
+                fn = self.index.get_function(target_file, imp.names[callee])
+                if fn is not None:
+                    return [fn]
+            elif base_name in imp.names and "." in callee:
+                attr = callee.split(".", 1)[1]
+                fn = self.index.get_function(target_file, attr)
+                if fn is not None:
+                    return [fn]
+        return []
+
     def _render_bundle(
         self,
         order: list[str],
         visited: dict[str, ParsedFunction],
+        *,
+        taint_flows: list[TaintFlow] | None = None,
         max_tokens: int,
     ) -> tuple[str, list[str]]:
         sections: list[str] = []
         files_included: list[str] = []
         used_tokens = 0
         grouped: dict[str, list[ParsedFunction]] = {}
+
+        if taint_flows:
+            flow_lines = ["# === Static Taint Flow Hints ==="]
+            for flow in taint_flows:
+                chain_str = " -> ".join(flow.path_vars)
+                flow_lines.append(
+                    f"# [{flow.sink_category}] {flow.source} ({chain_str}) "
+                    f"-> {flow.file_path}:{flow.line} ({flow.sink_expression[:80]})"
+                )
+            flow_block = "\n".join(flow_lines)
+            sections.append(flow_block)
+            used_tokens += estimate_tokens(flow_block)
 
         for key in order:
             fn = visited[key]

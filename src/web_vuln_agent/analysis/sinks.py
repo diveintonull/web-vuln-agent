@@ -120,8 +120,9 @@ def detect_sinks_in_function(fn: ParsedFunction) -> list[SinkHit]:
 
 
 def infer_suspected_vulns(route: RouteInfo, sinks: list[SinkHit]) -> list[VulnType]:
-    """Infer candidate vulnerability classes from route shape and reachable sinks."""
-    categories = {s.category for s in sinks}
+    """Infer candidate vulnerability classes from route shape and reachable unsafe sinks."""
+    unsafe_sinks = [s for s in sinks if not s.is_parameterized]
+    categories = {s.category for s in unsafe_sinks}
     vulns: list[VulnType] = []
 
     if _PATH_ID_RE.search(route.path) or any("id" in p.lower() for p in route.parameters):
@@ -139,22 +140,26 @@ def infer_suspected_vulns(route: RouteInfo, sinks: list[SinkHit]) -> list[VulnTy
     if "deserialization" in categories:
         vulns.append(VulnType.DESERIALIZATION)
 
-    if not route.auth_decorators and route.path != "/health" and sinks:
+    if not route.auth_decorators and route.path != "/health" and unsafe_sinks:
         vulns.append(VulnType.AUTHZ_BYPASS)
 
     return vulns
 
 
 def score_candidate(route: RouteInfo, sinks: list[SinkHit], has_auth: bool) -> float:
-    """Compute heuristic risk score for prioritizing recon candidates."""
+    """Compute heuristic risk score prioritizing tainted/unsafe sinks over parameterized ones."""
     score = 0.0
     seen_categories: set[str] = set()
     for sink in sinks:
+        if sink.is_parameterized:
+            continue
         if sink.category not in seen_categories:
             score += _CATEGORY_WEIGHTS.get(sink.category, 4.0)
             seen_categories.add(sink.category)
         else:
             score += 0.5
+        if sink.tainted:
+            score += 2.0
 
     if _PATH_ID_RE.search(route.path):
         score += 3.5
