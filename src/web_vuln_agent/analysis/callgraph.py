@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from collections import deque
 from pathlib import Path
 
@@ -55,6 +56,7 @@ class RepositoryIndex:
         self._js_parser = JavaScriptASTParser()
         self.files: dict[str, ParsedFile] = {}
         self.module_to_file: dict[str, str] = {}
+        self.go_pkg_files: dict[str, list[str]] = {}
         self.functions_by_key: dict[str, ParsedFunction] = {}
         self.functions_by_name: dict[str, list[ParsedFunction]] = {}
         self.routes: list[RouteInfo] = []
@@ -62,6 +64,7 @@ class RepositoryIndex:
     def build(self) -> RepositoryIndex:
         self.files.clear()
         self.module_to_file.clear()
+        self.go_pkg_files.clear()
         self.functions_by_key.clear()
         self.functions_by_name.clear()
         self.routes.clear()
@@ -95,6 +98,18 @@ class RepositoryIndex:
         self.module_to_file[module_name] = rel
         if module_name.endswith(".__init__"):
             self.module_to_file[module_name.removesuffix(".__init__")] = rel
+
+        if parsed.language == "go":
+            pkg_dir = posixpath.dirname(rel) or "."
+            self.go_pkg_files.setdefault(pkg_dir, []).append(rel)
+            if pkg_dir != ".":
+                leaf = posixpath.basename(pkg_dir)
+                self.go_pkg_files.setdefault(leaf, []).append(rel)
+        elif parsed.language == "javascript":
+            no_ext = rel.removesuffix(".js").removesuffix(".mjs")
+            self.module_to_file[no_ext] = rel
+            if no_ext.endswith("/index"):
+                self.module_to_file[no_ext.removesuffix("/index")] = rel
 
         for fn in parsed.functions:
             fn.file_path = rel
@@ -139,6 +154,16 @@ class CallGraphSlicer:
         max_tokens: int = 6000,
     ) -> CallSlice:
         entry = self.index.get_function(route.file_path, route.handler_name)
+        if entry is None:
+            # Handle routes registered in main.go / app.js referencing imported handler functions
+            matches = self.index.find_symbol(route.handler_name)
+            same_lang = [
+                m for m in matches if self.index.files[m.file_path].language == route.language
+            ]
+            if len(same_lang) == 1:
+                entry = same_lang[0]
+            elif same_lang:
+                entry = same_lang[0]
         if entry is None:
             return CallSlice(
                 route=route,
@@ -263,6 +288,18 @@ class CallGraphSlicer:
         if local_match is not None:
             return [local_match]
 
+        # 1b. Go same-package and imported package resolution
+        if parsed_file.language == "go":
+            go_targets = self._resolve_go_call(parsed_file, callee)
+            if go_targets:
+                return go_targets
+
+        # 1c. JavaScript CommonJS / ES relative module resolution
+        if parsed_file.language == "javascript":
+            js_targets = self._resolve_js_call(parsed_file, callee)
+            if js_targets:
+                return js_targets
+
         # 2. Direct or relative imported symbol (from [.]module import func [as alias])
         base_name = callee.split(".")[0]
         for imp in parsed_file.imports:
@@ -302,6 +339,54 @@ class CallGraphSlicer:
         candidates = self.index.functions_by_name.get(lookup_name, [])
         if len(candidates) == 1:
             return candidates
+        return []
+
+    def _resolve_go_call(self, parsed_file: ParsedFile, callee: str) -> list[ParsedFunction]:
+        """Resolve Go calls within the same package directory or imported local packages."""
+        pkg_dir = posixpath.dirname(parsed_file.file_path) or "."
+        if "." not in callee:
+            for sibling in self.index.go_pkg_files.get(pkg_dir, []):
+                fn = self.index.get_function(sibling, callee)
+                if fn is not None:
+                    return [fn]
+            return []
+
+        pkg_alias, fn_name = callee.split(".", 1)
+        fn_short = fn_name.split(".")[-1]
+        for imp in parsed_file.imports:
+            if pkg_alias in imp.names:
+                imp_path = imp.module.strip("/")
+                # Match suffix against indexed Go package directories
+                for indexed_pkg, files in self.index.go_pkg_files.items():
+                    if imp_path == indexed_pkg or imp_path.endswith(f"/{indexed_pkg}"):
+                        for fp in files:
+                            fn = self.index.get_function(fp, fn_short)
+                            if fn is not None:
+                                return [fn]
+        return []
+
+    def _resolve_js_call(self, parsed_file: ParsedFile, callee: str) -> list[ParsedFunction]:
+        """Resolve JavaScript calls across CommonJS require() and ES module relative imports."""
+        base_dir = posixpath.dirname(parsed_file.file_path)
+        base_name = callee.split(".")[0]
+        for imp in parsed_file.imports:
+            if not imp.is_relative:
+                continue
+            norm_mod = posixpath.normpath(posixpath.join(base_dir, imp.module)).removeprefix("./")
+            target_file = self.index.module_to_file.get(
+                norm_mod
+            ) or self.index.module_to_file.get(norm_mod.removesuffix(".js"))
+            if not target_file:
+                continue
+            if callee in imp.names:
+                fn = self.index.get_function(target_file, imp.names[callee])
+                if fn is not None:
+                    return [fn]
+            elif base_name in imp.names and "." in callee:
+                attr = callee.split(".", 1)[1]
+                fn = self.index.get_function(target_file, attr)
+                if fn is not None:
+                    return [fn]
         return []
 
     def _render_bundle(
