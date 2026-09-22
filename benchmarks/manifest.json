@@ -1,0 +1,91 @@
+{
+  "suite": "web-vuln-agent-multilang-bench",
+  "version": "1.0",
+  "cases": [
+    {
+      "case_id": "PY-FLASK-IDOR-01",
+      "repo_path": "../tests/fixtures/vuln_flask_app",
+      "expected_vuln_type": "idor",
+      "oracle_context": {
+        "victim_canary": "CANARY_BOB_ORDER_SECRET_102",
+        "attacker_canary": "ALICE_PRIVATE_NOTE_101"
+      },
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200},
+        {"method": "GET", "path": "/api/orders/mine", "headers": {"X-Auth-Token": "token-alice"}, "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "PY-FLASK-SQLI-02",
+      "repo_path": "../tests/fixtures/vuln_flask_app",
+      "expected_vuln_type": "sqli",
+      "oracle_context": {
+        "canary_markers": ["CANARY_BOB_ORDER_SECRET_102"]
+      },
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "PY-FLASK-SSRF-03",
+      "repo_path": "../tests/fixtures/vuln_flask_app",
+      "expected_vuln_type": "ssrf",
+      "oracle_context": {},
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "PY-FASTAPI-PT-04",
+      "repo_path": "targets/fastapi_files",
+      "expected_vuln_type": "path_traversal",
+      "oracle_context": {},
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200},
+        {"method": "GET", "path": "/api/v1/files/list", "headers": {"X-Auth-Token": "token-alice"}, "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "PY-FASTAPI-SSTI-05",
+      "repo_path": "targets/fastapi_files",
+      "expected_vuln_type": "ssti",
+      "oracle_context": {
+        "raw_expr": "{{17*289}}",
+        "evaluated_marker": "4913"
+      },
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "GO-GIN-IDOR-06",
+      "repo_path": "targets/go_gin_ops",
+      "expected_vuln_type": "idor",
+      "oracle_context": {
+        "victim_canary": "CANARY_BOB_GO_TICKET_202",
+        "attacker_canary": "ALICE_TICKET_201"
+      },
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "GO-GIN-CMDI-07",
+      "repo_path": "targets/go_gin_ops",
+      "expected_vuln_type": "cmd_injection",
+      "oracle_context": {},
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200}
+      ]
+    },
+    {
+      "case_id": "JS-EXPRESS-SSRF-08",
+      "repo_path": "targets/express_webhooks",
+      "expected_vuln_type": "ssrf",
+      "oracle_context": {},
+      "smoke_requests": [
+        {"method": "GET", "path": "/health", "expected_status": 200}
+      ]
+    }
+  ]
+}
