@@ -40,6 +40,7 @@ packages = ["src/web_vuln_agent"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["benchmarks/targets"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
@@ -49,7 +50,7 @@ python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-exclude = ["^tests/fixtures/"]
+exclude = ["^tests/fixtures/", "^benchmarks/targets/"]
 
 [[tool.mypy.overrides]]
 module = ["docker", "docker.*"]
@@ -60,4 +61,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
-norecursedirs = ["tests/fixtures"]
+norecursedirs = ["tests/fixtures", "benchmarks/targets"]
+markers = [
+    "docker: live integration tests requiring a running Docker daemon",
+]
