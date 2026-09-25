@@ -68,6 +68,7 @@ _SINK_PATTERNS: dict[str, tuple[str, ...]] = {
     "template": (
         "render_template_string",
         "jinja2.template",
+        "template",
         "from_string",
     ),
     "deserialization": (
