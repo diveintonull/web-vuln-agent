@@ -70,6 +70,8 @@ class SandboxToolService:
     async def restart_app(self) -> dict[str, Any]:
         """Rebuild and restart the active Docker sandbox container after applying a patch."""
         self._cookie_jars.clear()
+        if self.oob_listener is not None:
+            self.oob_listener.events.clear()
         if self.session is None:
             return {"restarted": False, "reason": "no managed container session"}
         self.session = await self.runner.rebuild_and_restart(self.session)

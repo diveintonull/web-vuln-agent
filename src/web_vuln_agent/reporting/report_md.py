@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from web_vuln_agent.models import ConfirmedVuln, TaskState
 
@@ -13,6 +14,10 @@ def _format_curl(step: dict[str, Any], base_url: str = "http://127.0.0.1:5000") 
     method = str(step.get("method", "GET")).upper()
     path = str(step.get("path", "/"))
     url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
+    params = step.get("params") or {}
+    if params:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}{urlencode(params)}"
     parts = [f"curl -i -X {method}"]
     headers = step.get("headers") or {}
     for k, v in headers.items():

@@ -164,6 +164,9 @@ class PatchToolService:
         if not poc_requests:
             return {"error": "poc_requests is empty", "poc_blocked": False}
 
+        if self.sandbox_service.oob_listener is not None:
+            self.sandbox_service.oob_listener.events.clear()
+
         last_resp: dict[str, Any] = {}
         for req in poc_requests:
             last_resp = await self.sandbox_service.http_probe(
