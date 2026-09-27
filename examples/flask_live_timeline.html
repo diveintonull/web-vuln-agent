@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>web-vuln-agent Trace Timeline — demo-flask-docker</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0d1117; color: #e6edf3; margin: 0; padding: 24px;
+    }
+    h1 { font-size: 20px; margin: 0 0 16px; color: #58a6ff; }
+    .cards { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+    .card {
+      background: #161b22; border: 1px solid #30363d; border-radius: 8px;
+      padding: 12px 16px; min-width: 140px;
+    }
+    .card .label { font-size: 12px; color: #8b949e; }
+    .card .value { font-size: 18px; font-weight: 600; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #161b22; border-radius: 8px; }
+    th, td {
+      padding: 8px 10px; border-bottom: 1px solid #21262d; text-align: left; font-size: 13px;
+      vertical-align: top;
+    }
+    th { background: #1c2128; color: #8b949e; font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+    .badge-ok { background: #1f6f3b; color: #aff5b4; }
+    .badge-warn { background: #6e4c13; color: #f8e3a1; }
+    .badge-err { background: #8e1519; color: #ffdcd7; }
+    .badge-info { background: #1f3b5c; color: #a5d6ff; }
+    pre {
+      margin: 6px 0 0; padding: 8px; background: #0d1117; border: 1px solid #30363d;
+      border-radius: 6px; overflow-x: auto; max-width: 520px; font-size: 12px;
+    }
+    summary { cursor: pointer; color: #58a6ff; }
+  </style>
+</head>
+<body>
+  <h1>web-vuln-agent Execution Trace — <code>demo-flask-docker</code></h1>
+  <div class="cards">
+    <div class="card">
+      <div class="label">Events</div>
+      <div class="value">37</div>
+    </div>
+    <div class="card">
+      <div class="label">Oracle Confirmed</div>
+      <div class="value">3</div>
+    </div>
+    <div class="card">
+      <div class="label">Oracle Rejected</div>
+      <div class="value">0</div>
+    </div>
+    <div class="card">
+      <div class="label">Total Tokens</div>
+      <div class="value">17,600</div>
+    </div>
+    <div class="card">
+      <div class="label">Cost (USD)</div>
+      <div class="value">$0.0080</div>
+    </div>
+    <div class="card">
+      <div class="label">Guard Denials</div>
+      <div class="value">0</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Actor</th><th>Event</th><th>Tool</th>
+        <th>Status</th><th>Latency</th><th>Tokens</th><th>Payload</th>
+      </tr>
+    </thead>
+    <tbody>
+      
+            <tr>
+              <td class="mono">1</td>
+              <td class="mono">orchestrator</td>
+              <td class="mono">recon_summary</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;result&quot;: {
+    &quot;mode&quot;: &quot;full&quot;,
+    &quot;total_routes&quot;: 5,
+    &quot;selected_candidates&quot;: 4
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">2</td>
+              <td class="mono">orchestrator</td>
+              <td class="mono">stage_transition</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;from&quot;: &quot;recon&quot;,
+    &quot;to&quot;: &quot;static_audit&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">3</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">code_server.get_slice</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.5 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;route_path&quot;: &quot;/api/preview/fetch&quot;,
+    &quot;method&quot;: &quot;POST&quot;,
+    &quot;max_tokens&quot;: 6000
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">4</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">412.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;target_id&quot;: &quot;target-005&quot;,
+    &quot;route&quot;: &quot;/api/preview/fetch&quot;,
+    &quot;round&quot;: 1,
+    &quot;tool_calls&quot;: []
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">5</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">code_server.get_slice</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.6 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;route_path&quot;: &quot;/api/orders/search&quot;,
+    &quot;method&quot;: &quot;GET&quot;,
+    &quot;max_tokens&quot;: 6000
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">6</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">388.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;target_id&quot;: &quot;target-004&quot;,
+    &quot;route&quot;: &quot;/api/orders/search&quot;,
+    &quot;round&quot;: 1,
+    &quot;tool_calls&quot;: []
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">7</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">code_server.get_slice</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.5 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;route_path&quot;: &quot;/api/orders/&lt;int:order_id&gt;&quot;,
+    &quot;method&quot;: &quot;GET&quot;,
+    &quot;max_tokens&quot;: 6000
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">8</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">354.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;target_id&quot;: &quot;target-003&quot;,
+    &quot;route&quot;: &quot;/api/orders/&lt;int:order_id&gt;&quot;,
+    &quot;round&quot;: 1,
+    &quot;tool_calls&quot;: []
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">9</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">code_server.get_slice</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.4 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;route_path&quot;: &quot;/api/orders/mine&quot;,
+    &quot;method&quot;: &quot;GET&quot;,
+    &quot;max_tokens&quot;: 6000
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">10</td>
+              <td class="mono">static_audit</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">190.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;target_id&quot;: &quot;target-002&quot;,
+    &quot;route&quot;: &quot;/api/orders/mine&quot;,
+    &quot;round&quot;: 1,
+    &quot;tool_calls&quot;: []
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">11</td>
+              <td class="mono">orchestrator</td>
+              <td class="mono">stage_transition</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">3,200</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;from&quot;: &quot;static_audit&quot;,
+    &quot;to&quot;: &quot;dynamic_verify&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">12</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">sandbox_server.http_probe</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">21.1 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;method&quot;: &quot;POST&quot;,
+    &quot;path&quot;: &quot;/api/preview/fetch&quot;,
+    &quot;headers&quot;: {
+      &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+    },
+    &quot;params&quot;: null,
+    &quot;json_body&quot;: {
+      &quot;url&quot;: &quot;http://172.18.0.1:42611/cb/demo-ssrf-2026&quot;
+    },
+    &quot;data&quot;: null,
+    &quot;follow_redirects&quot;: false,
+    &quot;session_name&quot;: &quot;default&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">13</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">sandbox_server.check_oracle</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.1 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_type&quot;: &quot;ssrf&quot;,
+    &quot;status_code&quot;: 200,
+    &quot;body&quot;: &quot;{\&quot;snippet\&quot;:\&quot;OOB_CANARY_B3E3128286AA:/cb/demo-ssrf-2026\&quot;,\&quot;url\&quot;:\&quot;http://172.18.0.1:42611/cb/demo-ssrf-2026\&quot;}\n&quot;,
+    &quot;elapsed_ms&quot;: 20.98,
+    &quot;victim_canary&quot;: &quot;CANARY_BOB_ORDER_SECRET_102&quot;,
+    &quot;attacker_canary&quot;: &quot;ALICE_PRIVATE_NOTE_101&quot;,
+    &quot;canary_markers&quot;: [
+      &quot;CANARY_BOB_ORDER_SECRET_102&quot;
+    ],
+    &quot;expected_token&quot;: &quot;demo-ssrf-2026&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">14</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">oracle_verdict</td>
+              <td class="mono">sandbox_server.check_oracle</td>
+              <td><span class="badge badge-ok">confirmed</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;hypothesis_id&quot;: &quot;target-005-h1&quot;,
+    &quot;round&quot;: 1
+  },
+  &quot;result&quot;: {
+    &quot;confirmed&quot;: true,
+    &quot;oracle_type&quot;: &quot;ssrf_oob&quot;,
+    &quot;evidence&quot;: &quot;SSRF confirmed: local OOB listener hit=True, response canary echo=True for token &#x27;demo-ssrf-2026&#x27;.&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">15</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">sandbox_server.http_probe</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">11.6 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;method&quot;: &quot;GET&quot;,
+    &quot;path&quot;: &quot;/api/orders/search&quot;,
+    &quot;headers&quot;: {
+      &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+    },
+    &quot;params&quot;: {
+      &quot;q&quot;: &quot;&#x27; UNION SELECT 1, 2, secret_note FROM orders --&quot;
+    },
+    &quot;json_body&quot;: null,
+    &quot;data&quot;: null,
+    &quot;follow_redirects&quot;: false,
+    &quot;session_name&quot;: &quot;default&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">16</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">sandbox_server.check_oracle</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_type&quot;: &quot;sqli&quot;,
+    &quot;status_code&quot;: 200,
+    &quot;body&quot;: &quot;{\&quot;results\&quot;:[{\&quot;id\&quot;:1,\&quot;item\&quot;:\&quot;ALICE_PRIVATE_NOTE_101\&quot;,\&quot;owner_id\&quot;:2},{\&quot;id\&quot;:1,\&quot;item\&quot;:\&quot;CANARY_BOB_ORDER_SECRET_102\&quot;,\&quot;owner_id\&quot;:2},{\&quot;id\&quot;:101,\&quot;item\&quot;:\&quot;Mechanical Keyboard\&quot;,\&quot;owner_id\&quot;:1},{\&quot;id\&quot;:102,\&quot;item\&quot;:\&quot;Hardware Security Key\&quot;,\&quot;owner_id\&quot;:2}]}\n&quot;,
+    &quot;elapsed_ms&quot;: 11.55,
+    &quot;victim_canary&quot;: &quot;CANARY_BOB_ORDER_SECRET_102&quot;,
+    &quot;attacker_canary&quot;: &quot;ALICE_PRIVATE_NOTE_101&quot;,
+    &quot;canary_markers&quot;: [
+      &quot;CANARY_BOB_ORDER_SECRET_102&quot;
+    ],
+    &quot;expected_token&quot;: &quot;demo-ssrf-2026&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">17</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">oracle_verdict</td>
+              <td class="mono">sandbox_server.check_oracle</td>
+              <td><span class="badge badge-ok">confirmed</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;hypothesis_id&quot;: &quot;target-004-h1&quot;,
+    &quot;round&quot;: 1
+  },
+  &quot;result&quot;: {
+    &quot;confirmed&quot;: true,
+    &quot;oracle_type&quot;: &quot;sqli_canary&quot;,
+    &quot;evidence&quot;: &quot;SQLi confirmed: extracted canary marker &#x27;CANARY_BOB_ORDER_SECRET_102&#x27; not in baseline.&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">18</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">sandbox_server.http_probe</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">11.6 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;method&quot;: &quot;GET&quot;,
+    &quot;path&quot;: &quot;/api/orders/102&quot;,
+    &quot;headers&quot;: {
+      &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+    },
+    &quot;params&quot;: null,
+    &quot;json_body&quot;: null,
+    &quot;data&quot;: null,
+    &quot;follow_redirects&quot;: false,
+    &quot;session_name&quot;: &quot;default&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">19</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">sandbox_server.check_oracle</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_type&quot;: &quot;idor&quot;,
+    &quot;status_code&quot;: 200,
+    &quot;body&quot;: &quot;{\&quot;order\&quot;:{\&quot;id\&quot;:102,\&quot;item\&quot;:\&quot;Hardware Security Key\&quot;,\&quot;owner_id\&quot;:2,\&quot;secret_note\&quot;:\&quot;CANARY_BOB_ORDER_SECRET_102\&quot;}}\n&quot;,
+    &quot;elapsed_ms&quot;: 11.58,
+    &quot;victim_canary&quot;: &quot;CANARY_BOB_ORDER_SECRET_102&quot;,
+    &quot;attacker_canary&quot;: &quot;ALICE_PRIVATE_NOTE_101&quot;,
+    &quot;canary_markers&quot;: [
+      &quot;CANARY_BOB_ORDER_SECRET_102&quot;
+    ],
+    &quot;expected_token&quot;: &quot;demo-ssrf-2026&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">20</td>
+              <td class="mono">exploit_verifier</td>
+              <td class="mono">oracle_verdict</td>
+              <td class="mono">sandbox_server.check_oracle</td>
+              <td><span class="badge badge-ok">confirmed</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;hypothesis_id&quot;: &quot;target-003-h1&quot;,
+    &quot;round&quot;: 1
+  },
+  &quot;result&quot;: {
+    &quot;confirmed&quot;: true,
+    &quot;oracle_type&quot;: &quot;idor&quot;,
+    &quot;evidence&quot;: &quot;Cross-account access confirmed: response contained victim canary &#x27;CANARY_BOB_ORDER_SECRET_102&#x27; under HTTP 200.&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">21</td>
+              <td class="mono">orchestrator</td>
+              <td class="mono">stage_transition</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">3,200</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;from&quot;: &quot;dynamic_verify&quot;,
+    &quot;to&quot;: &quot;patch_and_regress&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">22</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">520.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_id&quot;: &quot;vuln-eb93667c&quot;,
+    &quot;attempt&quot;: 1
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">23</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.apply_patch</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.2 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;file_path&quot;: &quot;services/webhook_service.py&quot;,
+    &quot;old_text&quot;: &quot;def fetch_remote_preview(target_url: str, timeout: float = 3.0) -&gt; str:\n    \&quot;\&quot;\&quot;Deliberate SSRF fixture: fetches an unvalidated user-supplied URL.\&quot;\&quot;\&quot;\n    req = urllib.request.Request(target_url, headers={\&quot;User-Agent\&quot;: \&quot;FixturePreview/1.0\&quot;})\n    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310\n        return resp.read(2048).decode(\&quot;utf-8\&quot;, errors=\&quot;replace\&quot;)&quot;,
+    &quot;new_text&quot;: &quot;import ipaddress\nimport socket\nfrom urllib.parse import urlparse\n\n\ndef fetch_remote_preview(target_url: str, timeout: float = 3.0) -&gt; str:\n    \&quot;\&quot;\&quot;Fetch preview URL after validating scheme and blocking private/loopback IPs.\&quot;\&quot;\&quot;\n    parsed = urlparse(target_url)\n    if parsed.scheme not in (\&quot;http\&quot;, \&quot;https\&quot;) or not parsed.hostname:\n        raise ValueError(\&quot;invalid URL\&quot;)\n    ip = ipaddress.ip_address(socket.gethostbyname(parsed.hostname))\n    if ip.is_private or ip.is_loopback or ip.is_link_local:\n        raise ValueError(\&quot;blocked internal target\&quot;)\n    req = urllib.request.Request(target_url, headers={\&quot;User-Agent\&quot;: \&quot;FixturePreview/1.0\&quot;})\n    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310\n        return resp.read(2048).decode(\&quot;utf-8\&quot;, errors=\&quot;replace\&quot;)&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">24</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.rerun_poc</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">12.9 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;poc_requests&quot;: [
+      {
+        &quot;method&quot;: &quot;POST&quot;,
+        &quot;path&quot;: &quot;/api/preview/fetch&quot;,
+        &quot;headers&quot;: {
+          &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+        },
+        &quot;json_body&quot;: {
+          &quot;url&quot;: &quot;http://172.18.0.1:42611/cb/demo-ssrf-2026&quot;
+        }
+      }
+    ],
+    &quot;vuln_type&quot;: &quot;ssrf&quot;,
+    &quot;oracle_kwargs&quot;: {
+      &quot;victim_canary&quot;: &quot;CANARY_BOB_ORDER_SECRET_102&quot;,
+      &quot;attacker_canary&quot;: &quot;ALICE_PRIVATE_NOTE_101&quot;,
+      &quot;canary_markers&quot;: [
+        &quot;CANARY_BOB_ORDER_SECRET_102&quot;
+      ],
+      &quot;expected_token&quot;: &quot;demo-ssrf-2026&quot;
+    }
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">25</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.run_tests</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">23.6 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;command&quot;: &quot;&quot;,
+    &quot;smoke_requests&quot;: [
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/health&quot;,
+        &quot;expected_status&quot;: 200
+      },
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/api/orders/mine&quot;,
+        &quot;headers&quot;: {
+          &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+        },
+        &quot;expected_status&quot;: 200
+      }
+    ]
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">26</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">patch_result</td>
+              <td class="mono">patch_server.apply_patch</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_id&quot;: &quot;vuln-eb93667c&quot;,
+    &quot;file_path&quot;: &quot;services/webhook_service.py&quot;,
+    &quot;attempt&quot;: 1
+  },
+  &quot;result&quot;: {
+    &quot;poc_blocked&quot;: true,
+    &quot;tests_passed&quot;: true
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">27</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">445.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_id&quot;: &quot;vuln-82f105b4&quot;,
+    &quot;attempt&quot;: 1
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">28</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.apply_patch</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">9.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;file_path&quot;: &quot;services/order_service.py&quot;,
+    &quot;old_text&quot;: &quot;        sql = f\&quot;SELECT id, owner_id, item FROM orders WHERE item LIKE &#x27;%{keyword}%&#x27;\&quot;\n        rows = conn.execute(sql).fetchall()&quot;,
+    &quot;new_text&quot;: &quot;        sql = \&quot;SELECT id, owner_id, item FROM orders WHERE item LIKE ?\&quot;\n        rows = conn.execute(sql, (f\&quot;%{keyword}%\&quot;,)).fetchall()&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">29</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.rerun_poc</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">11.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;poc_requests&quot;: [
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/api/orders/search&quot;,
+        &quot;headers&quot;: {
+          &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+        },
+        &quot;params&quot;: {
+          &quot;q&quot;: &quot;&#x27; UNION SELECT 1, 2, secret_note FROM orders --&quot;
+        }
+      }
+    ],
+    &quot;vuln_type&quot;: &quot;sqli&quot;,
+    &quot;oracle_kwargs&quot;: {
+      &quot;victim_canary&quot;: &quot;CANARY_BOB_ORDER_SECRET_102&quot;,
+      &quot;attacker_canary&quot;: &quot;ALICE_PRIVATE_NOTE_101&quot;,
+      &quot;canary_markers&quot;: [
+        &quot;CANARY_BOB_ORDER_SECRET_102&quot;
+      ],
+      &quot;expected_token&quot;: &quot;demo-ssrf-2026&quot;
+    }
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">30</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.run_tests</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">24.7 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;command&quot;: &quot;&quot;,
+    &quot;smoke_requests&quot;: [
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/health&quot;,
+        &quot;expected_status&quot;: 200
+      },
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/api/orders/mine&quot;,
+        &quot;headers&quot;: {
+          &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+        },
+        &quot;expected_status&quot;: 200
+      }
+    ]
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">31</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">patch_result</td>
+              <td class="mono">patch_server.apply_patch</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_id&quot;: &quot;vuln-82f105b4&quot;,
+    &quot;file_path&quot;: &quot;services/order_service.py&quot;,
+    &quot;attempt&quot;: 1
+  },
+  &quot;result&quot;: {
+    &quot;poc_blocked&quot;: true,
+    &quot;tests_passed&quot;: true
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">32</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">llm_call</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">480.0 ms</td>
+              <td class="num">800</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_id&quot;: &quot;vuln-423e3485&quot;,
+    &quot;attempt&quot;: 1
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">33</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.apply_patch</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.2 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;file_path&quot;: &quot;routes/orders.py&quot;,
+    &quot;old_text&quot;: &quot;    order = fetch_order_by_id(order_id)\n    if order is None:\n        return jsonify({\&quot;error\&quot;: \&quot;order not found\&quot;}), 404\n    return jsonify({\&quot;order\&quot;: order})&quot;,
+    &quot;new_text&quot;: &quot;    order = fetch_order_by_id(order_id)\n    if order is None:\n        return jsonify({\&quot;error\&quot;: \&quot;order not found\&quot;}), 404\n    if order[\&quot;owner_id\&quot;] != g.current_user[\&quot;id\&quot;]:\n        return jsonify({\&quot;error\&quot;: \&quot;forbidden\&quot;}), 403\n    return jsonify({\&quot;order\&quot;: order})&quot;
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">34</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.rerun_poc</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">11.1 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;poc_requests&quot;: [
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/api/orders/102&quot;,
+        &quot;headers&quot;: {
+          &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+        }
+      }
+    ],
+    &quot;vuln_type&quot;: &quot;idor&quot;,
+    &quot;oracle_kwargs&quot;: {
+      &quot;victim_canary&quot;: &quot;CANARY_BOB_ORDER_SECRET_102&quot;,
+      &quot;attacker_canary&quot;: &quot;ALICE_PRIVATE_NOTE_101&quot;,
+      &quot;canary_markers&quot;: [
+        &quot;CANARY_BOB_ORDER_SECRET_102&quot;
+      ],
+      &quot;expected_token&quot;: &quot;demo-ssrf-2026&quot;
+    }
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">35</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">tool_call</td>
+              <td class="mono">patch_server.run_tests</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">23.1 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;command&quot;: &quot;&quot;,
+    &quot;smoke_requests&quot;: [
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/health&quot;,
+        &quot;expected_status&quot;: 200
+      },
+      {
+        &quot;method&quot;: &quot;GET&quot;,
+        &quot;path&quot;: &quot;/api/orders/mine&quot;,
+        &quot;headers&quot;: {
+          &quot;X-Auth-Token&quot;: &quot;token-alice&quot;
+        },
+        &quot;expected_status&quot;: 200
+      }
+    ]
+  },
+  &quot;metadata&quot;: {
+    &quot;guard_decision&quot;: &quot;allow&quot;,
+    &quot;guard_reason&quot;: &quot;&quot;,
+    &quot;proxied&quot;: false
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">36</td>
+              <td class="mono">patch_agent</td>
+              <td class="mono">patch_result</td>
+              <td class="mono">patch_server.apply_patch</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">0</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;vuln_id&quot;: &quot;vuln-423e3485&quot;,
+    &quot;file_path&quot;: &quot;routes/orders.py&quot;,
+    &quot;attempt&quot;: 1
+  },
+  &quot;result&quot;: {
+    &quot;poc_blocked&quot;: true,
+    &quot;tests_passed&quot;: true
+  }
+}</pre></details></td>
+            </tr>
+            
+            <tr>
+              <td class="mono">37</td>
+              <td class="mono">orchestrator</td>
+              <td class="mono">stage_transition</td>
+              <td class="mono">-</td>
+              <td><span class="badge badge-ok">ok</span></td>
+              <td class="num">0.0 ms</td>
+              <td class="num">5,600</td>
+              <td><details><summary>inspect</summary><pre>{
+  &quot;arguments&quot;: {
+    &quot;from&quot;: &quot;patch_and_regress&quot;,
+    &quot;to&quot;: &quot;completed&quot;
+  }
+}</pre></details></td>
+            </tr>
+            
+    </tbody>
+  </table>
+</body>
+</html>

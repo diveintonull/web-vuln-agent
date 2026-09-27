@@ -21,6 +21,7 @@ venv/
 traces/
 reports/
 *.jsonl
+!examples/*.jsonl
 
 # Environment & secrets
 .env
