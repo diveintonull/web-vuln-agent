@@ -70,3 +70,31 @@ def test_github_action_yaml_is_valid() -> None:
     assert data["runs"]["using"] == "composite"
     assert {"base-ref", "head-ref", "model", "dry-run", "post-review"} <= set(data["inputs"])
     assert len(data["runs"]["steps"]) >= 3
+
+
+def test_cli_inspect_trace_exports_html(tmp_path: Path) -> None:
+    trace_file = tmp_path / "demo.jsonl"
+    tracer = ExecutionTracer("run-vis-1", trace_file)
+    tracer.record(
+        actor="static_audit",
+        event_type="tool_call",
+        tool_name="code_server.get_slice",
+        arguments={"route_path": "/api/orders/<int:order_id>"},
+        latency_ms=8.4,
+    )
+    tracer.record(
+        actor="exploit_verifier",
+        event_type="oracle_verdict",
+        tool_name="sandbox_server.check_oracle",
+        status="confirmed",
+        result_summary={"confirmed": True},
+    )
+    html_out = tmp_path / "timeline.html"
+
+    res = runner.invoke(app, ["inspect-trace", str(trace_file), "--html", str(html_out)])
+    assert res.exit_code == 0
+    assert "run-vis-1" in res.stdout
+    assert html_out.is_file()
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "code_server.get_slice" in html_text
+    assert "Oracle Confirmed" in html_text

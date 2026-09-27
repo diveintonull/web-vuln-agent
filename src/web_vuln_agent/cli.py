@@ -18,12 +18,13 @@ from web_vuln_agent.config import load_dotenv_file
 from web_vuln_agent.harness.checkpoint import CheckpointStore
 from web_vuln_agent.harness.orchestrator import AuditOrchestrator, OrchestratorConfig
 from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
-from web_vuln_agent.llm.tracer import ExecutionTracer
+from web_vuln_agent.llm.tracer import ExecutionTracer, load_trace
 from web_vuln_agent.mcp_servers.code_server import CodeToolService
 from web_vuln_agent.mcp_servers.sandbox_server import SandboxToolService
 from web_vuln_agent.models import TaskState
 from web_vuln_agent.reporting.github_pr import build_pr_review_payload, post_pr_review
 from web_vuln_agent.reporting.report_md import write_markdown_report
+from web_vuln_agent.reporting.trace_viewer import summarize_trace, write_trace_html
 
 app = typer.Typer(
     name="web-vuln-agent",
@@ -150,6 +151,49 @@ def eval_traces(
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(analyzer.render_markdown(report), encoding="utf-8")
         console.print(f"[green]Saved taxonomy report to {output}[/]")
+
+
+@app.command("inspect-trace")
+def inspect_trace(
+    trace_file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Path to a JSONL execution trace.")
+    ],
+    html_output: Annotated[
+        Path | None,
+        typer.Option("--html", help="Export a standalone HTML execution timeline."),
+    ] = None,
+) -> None:
+    """Inspect a JSONL execution trace timeline and optionally export HTML."""
+    events = load_trace(trace_file)
+    summary = summarize_trace(events)
+
+    table = Table(title=f"Trace Timeline ({summary['run_id'] or trace_file.name})")
+    table.add_column("#", justify="right")
+    table.add_column("Actor", style="cyan")
+    table.add_column("Event", style="green")
+    table.add_column("Tool")
+    table.add_column("Status", style="yellow")
+    table.add_column("Latency", justify="right")
+    for ev in events:
+        table.add_row(
+            str(ev.seq),
+            ev.actor,
+            ev.event_type,
+            ev.tool_name or "-",
+            ev.status,
+            f"{ev.latency_ms:.1f}ms",
+        )
+    console.print(table)
+    console.print(
+        f"Events: [bold]{summary['total_events']}[/] | "
+        f"Confirmed: [bold green]{summary['oracle_confirmed']}[/] | "
+        f"Rejected: [bold yellow]{summary['oracle_rejected']}[/] | "
+        f"Tokens: [bold]{summary['total_tokens']:,}[/]"
+    )
+
+    if html_output is not None:
+        written = write_trace_html(events, html_output)
+        console.print(f"[green]Exported HTML timeline to {written}[/]")
 
 
 @app.command()
