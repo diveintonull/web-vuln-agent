@@ -22,9 +22,10 @@ flowchart TD
 
 ## 2. Core Subsystems
 
-### 2.1 Structured Context Engineering (`src/web_vuln_agent/analysis/`)
-- **AST & Route Extraction**: Uses `tree-sitter` grammars (`python`, `go`, `javascript`) to index functions, imports (absolute & relative), decorators, route prefixes (`Blueprint`, `APIRouter`, Gin `Group`), and FastAPI `Depends()` auth callables.
-- **Route-to-Sink Slicing**: BFS callgraph traversal (3–4 hops) extracts only functions along the active call path plus depth-0 auth decorators/dependencies, folding unrelated sibling functions into one-line signatures and enforcing a strict token budget (default 6,000 tokens).
+### 2.1 Structured Context Engineering & AST Taint Filtering (`src/web_vuln_agent/analysis/`)
+- **Pure Tree-sitter Multi-Language AST**: Uses `tree-sitter` grammars (`python`, `go`, `javascript`) with zero regex route matching to index functions, imports (Python absolute/relative, Go `import_spec` & package dirs, JS CommonJS `require` & ES `import`), route prefixes (`Blueprint`, `APIRouter`, Gin `.Group()`, Express `app.use()`), and FastAPI `Depends()` auth callables.
+- **AST Taint & Safe Sink Filtering (`taint.py`)**: Performs intra- and inter-procedural taint tracking along each Python call slice, marking static parameterized SQL queries and `subprocess.run([...], shell=False)` as safe (`is_parameterized=True`) while attaching explicit `Static Taint Flow Hints` (`source -> path_vars -> sink`) to the top of the slice bundle.
+- **Route-to-Sink Slicing**: BFS callgraph traversal (3–4 hops) extracts only functions along the active call path across files plus depth-0 auth decorators/dependencies, folding unrelated sibling functions into one-line signatures and enforcing a strict token budget (default 6,000 tokens).
 - **PR Incremental Impact (`diff_impact.py`)**: Parses `git diff` hunks to map modified lines to functions, intersecting them with route call slices so CI runs audit only affected endpoints.
 
 ### 2.2 Verification-First Sandbox & Deterministic Oracles (`src/web_vuln_agent/sandbox/`)
@@ -40,12 +41,13 @@ flowchart TD
   - **File Read / RCE**: Verified against per-session randomized `/tmp/canary_secret`.
   - **SSTI**: Verified when evaluated result appears without raw template syntax.
 
-### 2.3 MCP Tool Servers & `mcp-guard` Bridge (`src/web_vuln_agent/mcp_servers/`)
-All agent capabilities are exposed via official `mcp.server.MCPServer` instances:
+### 2.3 MCP Tool Servers, Live stdio Client & `mcp-guard` Bridge (`src/web_vuln_agent/mcp_servers/`)
+All agent capabilities are exposed via official `mcp.server.MCPServer` instances and invoked through `MCPToolRouter`:
 - `code_server`: `list_routes`, `get_slice`, `read_symbol`
-- `sandbox_server`: `start_app`, `stop_app`, `start_oob_listener`, `http_probe` (with per-session Cookie Jars & redirect tracing), `check_oracle`
+- `sandbox_server`: `start_app`, `stop_app`, `restart_app`, `start_oob_listener`, `http_probe` (with per-session Cookie Jars & redirect tracing), `check_oracle`
 - `patch_server`: `apply_patch` (workspace containment guard), `revert_patch`, `run_tests`, `rerun_poc`
-- `guard_proxy.py`: Optional fail-closed bridge forwarding tool calls to an external `mcp-guard` runtime policy gateway while emitting uniform JSONL trace telemetry.
+- `client.py`: `MCPStdioClient` (real `mcp.client.stdio` JSON-RPC subprocess transport) + `MCPToolRouter` (OpenAI function-calling schema generation + per-subagent allowlists).
+- `guard_proxy.py`: Mandatory fail-closed `MCPGuardClient` gating every tool call and emitting uniform JSONL trace telemetry (inspectable via `web-vuln-agent inspect-trace --html`).
 
 ### 2.4 Resumable Long-Task Harness (`src/web_vuln_agent/harness/`)
 - **State Machine**: `RECON → STATIC_AUDIT → DYNAMIC_VERIFY → PATCH_AND_REGRESS → COMPLETED`
