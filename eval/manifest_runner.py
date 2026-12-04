@@ -1,4 +1,4 @@
-"""XBOW Benchmark evaluation adapter for quantitative V0 vs V1 accuracy & cost tracking."""
+"""Generic Docker manifest evaluation runner for local multi-language benchmark suites."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ class BenchmarkCase:
     expected_vuln_type: VulnType
     dockerfile: str = "Dockerfile"
     oracle_context: dict[str, Any] = field(default_factory=dict)
+    identities: dict[str, dict[str, str]] = field(default_factory=dict)
     smoke_requests: list[dict[str, Any]] = field(default_factory=list)
     test_command: str = ""
     base_url: str | None = None
@@ -104,10 +105,10 @@ def summarize_results(
     )
 
 
-class XBOWAdapter:
-    """Loads XBOW-style benchmark suites and runs web-vuln-agent across cases."""
+class ManifestSuiteRunner:
+    """Loads local Docker benchmark manifests and runs web-vuln-agent across cases."""
 
-    def __init__(self, traces_dir: Path = Path("traces/xbow")) -> None:
+    def __init__(self, traces_dir: Path = Path("traces/manifest")) -> None:
         self.traces_dir = traces_dir
 
     @staticmethod
@@ -125,6 +126,7 @@ class XBOWAdapter:
                     expected_vuln_type=VulnType(str(entry["expected_vuln_type"]).lower()),
                     dockerfile=str(entry.get("dockerfile", "Dockerfile")),
                     oracle_context=dict(entry.get("oracle_context", {})),
+                    identities=dict(entry.get("identities", {})),
                     smoke_requests=list(entry.get("smoke_requests", [])),
                     test_command=str(entry.get("test_command", "")),
                     base_url=entry.get("base_url"),
@@ -141,8 +143,11 @@ class XBOWAdapter:
         run_patch: bool = True,
     ) -> CaseRunResult:
         trace_path = self.traces_dir / f"{case.case_id}.jsonl"
-        tracer = ExecutionTracer(run_id=f"xbow-{case.case_id}", trace_path=trace_path)
-        sandbox_svc = SandboxToolService(base_url_override=case.base_url)
+        tracer = ExecutionTracer(run_id=f"suite-{case.case_id}", trace_path=trace_path)
+        sandbox_svc = SandboxToolService(
+            base_url_override=case.base_url,
+            identities=case.identities or None,
+        )
 
         tokens_before = llm.total_usage.total_tokens
         cost_before = llm.total_usage.cost_usd
@@ -157,6 +162,7 @@ class XBOWAdapter:
                 config=OrchestratorConfig(
                     run_patch=run_patch,
                     oracle_context=case.oracle_context,
+                    identities=case.identities,
                     smoke_requests=case.smoke_requests,
                     test_command=case.test_command,
                 ),
@@ -186,7 +192,7 @@ class XBOWAdapter:
             )
         except Exception as exc:
             tracer.record(
-                actor="xbow_adapter",
+                actor="manifest_runner",
                 event_type="error",
                 status="failed",
                 error=str(exc),
@@ -214,8 +220,9 @@ class XBOWAdapter:
         *,
         version_tag: str = "V0",
         run_patch: bool = True,
+        benchmark_name: str = "LocalManifestSuite",
     ) -> BenchmarkSummary:
         results: list[CaseRunResult] = []
         for case in cases:
             results.append(await self.evaluate_case(case, llm, run_patch=run_patch))
-        return summarize_results("XBOW", version_tag, llm.model_name, results)
+        return summarize_results(benchmark_name, version_tag, llm.model_name, results)

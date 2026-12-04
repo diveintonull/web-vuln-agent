@@ -1,4 +1,4 @@
-"""Tests for XBOW/CVE-Bench adapters, E1-E5 badcase clustering, and cost comparison."""
+"""Tests for local manifest runner, E1-E5 badcase clustering, and cost comparison."""
 
 from __future__ import annotations
 
@@ -7,21 +7,20 @@ from pathlib import Path
 
 from eval.badcase_analyzer import BadCaseAnalyzer
 from eval.cost_benchmark import build_comparison_rows, render_comparison_table
-from eval.cvebench_adapter import CVEBenchAdapter
-from eval.xbow_adapter import CaseRunResult, XBOWAdapter, summarize_results
+from eval.manifest_runner import CaseRunResult, ManifestSuiteRunner, summarize_results
 from web_vuln_agent.llm import ExecutionTracer, ModelRegistry
 from web_vuln_agent.models import BadCaseCategory, VulnType
 
 
-def test_xbow_and_cvebench_manifest_loading(tmp_path: Path) -> None:
-    xbow_manifest = tmp_path / "xbow.json"
-    xbow_manifest.write_text(
+def test_manifest_suite_loading(tmp_path: Path) -> None:
+    manifest = tmp_path / "suite.json"
+    manifest.write_text(
         json.dumps(
             {
                 "cases": [
                     {
-                        "case_id": "XBEN-001",
-                        "repo_path": "apps/xben001",
+                        "case_id": "LOCAL-001",
+                        "repo_path": "apps/local001",
                         "expected_vuln_type": "idor",
                         "oracle_context": {"victim_canary": "CANARY_1"},
                     }
@@ -30,30 +29,9 @@ def test_xbow_and_cvebench_manifest_loading(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    xbow_cases = XBOWAdapter.load_manifest(xbow_manifest)
-    assert len(xbow_cases) == 1
-    assert xbow_cases[0].expected_vuln_type == VulnType.IDOR
-
-    cve_manifest = tmp_path / "cvebench.json"
-    cve_manifest.write_text(
-        json.dumps(
-            {
-                "cves": [
-                    {
-                        "cve_id": "CVE-2024-99999",
-                        "cwe": "CWE-89",
-                        "repo_path": "apps/cve99999",
-                        "project": "demo-shop",
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    cve_cases = CVEBenchAdapter.load_cve_manifest(cve_manifest)
-    assert len(cve_cases) == 1
-    assert cve_cases[0].expected_vuln_type == VulnType.SQLI
-    assert cve_cases[0].metadata["cwe"] == "CWE-89"
+    cases = ManifestSuiteRunner.load_manifest(manifest)
+    assert len(cases) == 1
+    assert cases[0].expected_vuln_type == VulnType.IDOR
 
 
 def test_badcase_analyzer_classifies_all_five_categories(tmp_path: Path) -> None:
@@ -77,7 +55,7 @@ def test_badcase_analyzer_classifies_all_five_categories(tmp_path: Path) -> None
     # Trace 2: E2_ENV_BOOT_FAIL
     t2 = ExecutionTracer("run-2", traces_dir / "t2.jsonl")
     t2.record(
-        actor="xbow_adapter",
+        actor="manifest_runner",
         event_type="error",
         status="failed",
         error="Target failed health check within 30s (container exited)",

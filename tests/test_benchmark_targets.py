@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from eval.xbow_adapter import XBOWAdapter
+from eval.manifest_runner import ManifestSuiteRunner
 from web_vuln_agent.analysis import CallGraphSlicer, RepositoryIndex
 from web_vuln_agent.models import VulnType
 
 
 def test_multilang_benchmark_manifest_loads_all_8_cases() -> None:
     manifest = Path("benchmarks/manifest.json")
-    cases = XBOWAdapter.load_manifest(manifest)
+    cases = ManifestSuiteRunner.load_manifest(manifest)
     assert len(cases) == 8
     for case in cases:
         assert case.repo_path.is_dir(), f"Missing target repo: {case.repo_path}"

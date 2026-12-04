@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
-from eval.xbow_adapter import BenchmarkSummary, XBOWAdapter
+from eval.manifest_runner import BenchmarkSummary, ManifestSuiteRunner
 from web_vuln_agent.llm.client import AsyncLLMClient, ModelRegistry
 
 
@@ -72,16 +72,18 @@ async def run_multi_model_benchmark(
     version_tag: str = "V1",
     output_dir: Path = Path("reports/benchmark"),
 ) -> list[ModelBenchmarkRow]:
-    """Execute the same XBOW manifest across multiple models and persist comparison results."""
+    """Execute the same local benchmark manifest across multiple models and persist comparison."""
     registry = ModelRegistry.from_yaml(models_config)
-    cases = XBOWAdapter.load_manifest(manifest_path)
+    cases = ManifestSuiteRunner.load_manifest(manifest_path)
     summaries: list[BenchmarkSummary] = []
 
     for model_name in model_names:
         spec = registry.get(model_name)
         client = AsyncLLMClient(spec)
-        adapter = XBOWAdapter(traces_dir=output_dir / "traces" / f"{model_name}-{version_tag}")
-        summary = await adapter.run_suite(cases, client, version_tag=version_tag)
+        runner = ManifestSuiteRunner(
+            traces_dir=output_dir / "traces" / f"{model_name}-{version_tag}"
+        )
+        summary = await runner.run_suite(cases, client, version_tag=version_tag)
         summaries.append(summary)
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / f"{model_name}_{version_tag}.json").write_text(
@@ -98,7 +100,7 @@ async def run_multi_model_benchmark(
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="Compare models on an XBOW benchmark manifest.")
+    parser = argparse.ArgumentParser(description="Compare models on a benchmark manifest.")
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--models", nargs="+", default=["deepseek-chat", "qwen-max"])
     parser.add_argument("--version", default="V1")

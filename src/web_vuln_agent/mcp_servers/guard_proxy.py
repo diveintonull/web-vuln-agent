@@ -78,7 +78,7 @@ _ACTOR_TOOL_ACL: dict[str, frozenset[str]] = {
     ),
 }
 
-_PRIVILEGED_ACTORS = frozenset({"orchestrator", "cli", "xbow_adapter", "test"})
+_PRIVILEGED_ACTORS = frozenset({"orchestrator", "cli", "manifest_runner", "test"})
 
 
 @dataclass(frozen=True)
