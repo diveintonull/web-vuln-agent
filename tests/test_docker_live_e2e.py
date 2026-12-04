@@ -40,7 +40,13 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
             drop_all_caps=True,
         )
     )
-    sandbox_svc = SandboxToolService(runner=runner)
+    sandbox_svc = SandboxToolService(
+        runner=runner,
+        identities={
+            "attacker": {"X-Auth-Token": "token-alice"},
+            "victim": {"X-Auth-Token": "token-bob"},
+        },
+    )
     patch_svc = PatchToolService(repo_copy, sandbox_service=sandbox_svc)
 
     try:
@@ -48,48 +54,57 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
         assert start_info["status"] == "running"
         assert sandbox_svc.session is not None
 
-        # 1. Confirm REAL IDOR against running Flask container
+        # 1. Confirm REAL IDOR against running Flask container (identity-bound + baseline!)
+        sandbox_svc.set_oracle_context(
+            {
+                "victim_canary": "CANARY_BOB_ORDER_SECRET_102",
+                "attacker_canary": "ALICE_PRIVATE_NOTE_101",
+                "canary_markers": ["CANARY_BOB_ORDER_SECRET_102"],
+            }
+        )
         idor_poc = [
             {
                 "method": "GET",
                 "path": "/api/orders/102",
-                "headers": {"X-Auth-Token": "token-alice"},
+                "session_name": "attacker",
             }
         ]
+        idor_base = await sandbox_svc.http_probe(
+            "GET",
+            "/api/orders/101",
+            session_name="attacker",
+        )
         idor_resp = await sandbox_svc.http_probe(
             "GET",
             "/api/orders/102",
-            headers={"X-Auth-Token": "token-alice"},
+            session_name="attacker",
         )
         assert idor_resp["status_code"] == 200
         idor_oracle = sandbox_svc.check_oracle(
             vuln_type="idor",
             probe_id=idor_resp["probe_id"],
-            trusted_context={
-                "victim_canary": "CANARY_BOB_ORDER_SECRET_102",
-                "attacker_canary": "ALICE_PRIVATE_NOTE_101",
-            },
+            baseline_probe_id=idor_base["probe_id"],
         )
         assert idor_oracle["confirmed"] is True
+        assert idor_oracle["details"]["identity_bound"] is True
 
         # 2. Confirm REAL SQLi against running Flask container (differential vs baseline)
         base_sqli = await sandbox_svc.http_probe(
             "GET",
             "/api/orders/search",
-            headers={"X-Auth-Token": "token-alice"},
+            session_name="attacker",
             params={"q": "Keyboard"},
         )
         probe_sqli = await sandbox_svc.http_probe(
             "GET",
             "/api/orders/search",
-            headers={"X-Auth-Token": "token-alice"},
+            session_name="attacker",
             params={"q": "' UNION SELECT 1, 2, secret_note FROM orders --"},
         )
         sqli_oracle = sandbox_svc.check_oracle(
             vuln_type="sqli",
             probe_id=probe_sqli["probe_id"],
             baseline_probe_id=base_sqli["probe_id"],
-            trusted_context={"canary_markers": ["CANARY_BOB_ORDER_SECRET_102"]},
         )
         assert sqli_oracle["confirmed"] is True
 
@@ -100,7 +115,7 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
         ssrf_resp = await sandbox_svc.http_probe(
             "POST",
             "/api/preview/fetch",
-            headers={"X-Auth-Token": "token-alice"},
+            session_name="attacker",
             json_body={"url": oob_url},
         )
         ssrf_oracle = sandbox_svc.check_oracle(
@@ -143,17 +158,19 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
         assert rerun["last_status_code"] == 403
 
         smoke = await patch_svc.run_tests(
+            command="python3 -m unittest --help",
             smoke_requests=[
                 {"method": "GET", "path": "/health", "expected_status": 200},
                 {
                     "method": "GET",
                     "path": "/api/orders/mine",
-                    "headers": {"X-Auth-Token": "token-alice"},
+                    "session_name": "attacker",
                     "expected_status": 200,
                 },
-            ]
+            ],
         )
         assert smoke["passed"] is True
+        assert smoke["execution_env"] == "docker_sandbox"
     finally:
         await sandbox_svc.stop_app()
 
@@ -191,19 +208,29 @@ async def test_live_docker_e2e_fastapi_path_traversal_and_ssti() -> None:
         )
         assert pt_oracle["confirmed"] is True
 
-        # 2. Confirm REAL SSTI evaluating {{17*289}} -> 4913 server-side
+        # 2. Confirm REAL SSTI with server-issued high-entropy challenge + baseline
+        ch = sandbox_svc.get_ssti_challenge()
+        ch_expr = f"{{{{{ch['left']}*{ch['right']}}}}}"
+        ch_product = str(ch["left"] * ch["right"])
+        ssti_base = await sandbox_svc.http_probe(
+            "POST",
+            "/api/v1/greet",
+            headers={"X-Auth-Token": "token-alice"},
+            json_body={"template": "Hello benign user"},
+        )
         ssti_resp = await sandbox_svc.http_probe(
             "POST",
             "/api/v1/greet",
             headers={"X-Auth-Token": "token-alice"},
-            json_body={"template": "Hello {{17*289}}"},
+            json_body={"template": f"Hello {ch_expr}"},
         )
         assert ssti_resp["status_code"] == 200
         ssti_oracle = sandbox_svc.check_oracle(
             vuln_type="ssti",
             probe_id=ssti_resp["probe_id"],
-            raw_expr="{{17*289}}",
-            evaluated_marker="4913",
+            baseline_probe_id=ssti_base["probe_id"],
+            raw_expr=ch_expr,
+            evaluated_marker=ch_product,
         )
         assert ssti_oracle["confirmed"] is True
     finally:

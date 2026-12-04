@@ -261,6 +261,26 @@ class DockerSandboxRunner:
 
         raise SandboxError(f"Container {container.id} did not expose port {port_key} or bridge IP")
 
+    async def exec_in_container(
+        self,
+        session: SandboxSession,
+        command: list[str],
+        timeout_s: float = 60.0,
+    ) -> tuple[int, str]:
+        """Execute a command strictly inside the active hardened sandbox container."""
+        container = await asyncio.to_thread(self.client.containers.get, session.container_id)
+        exec_result = await asyncio.wait_for(
+            asyncio.to_thread(container.exec_run, command, demux=False),
+            timeout=timeout_s,
+        )
+        exit_code = int(exec_result.exit_code if exec_result.exit_code is not None else 1)
+        output = (
+            exec_result.output.decode("utf-8", errors="replace")
+            if isinstance(exec_result.output, bytes)
+            else str(exec_result.output or "")
+        )
+        return exit_code, output
+
     async def rebuild_and_restart(self, session: SandboxSession) -> SandboxSession:
         """Rebuild the target image after a source patch and launch a fresh isolated container."""
         repo_path = Path(session.repo_path)
@@ -286,17 +306,6 @@ class DockerSandboxRunner:
             f"Target failed health check at {health_url} within "
             f"{self.config.startup_timeout_s}s: {last_error}"
         )
-
-    async def exec_in_container(self, session: SandboxSession, cmd: list[str]) -> tuple[int, str]:
-        """Run a command inside a running sandbox container."""
-        container = await asyncio.to_thread(self.client.containers.get, session.container_id)
-        exit_code, output = await asyncio.to_thread(container.exec_run, cmd)
-        text = (
-            output.decode("utf-8", errors="replace")
-            if isinstance(output, bytes)
-            else str(output)
-        )
-        return int(exit_code), text
 
     async def stop(self, session: SandboxSession) -> None:
         """Stop and remove sandbox container and its isolated network safely."""

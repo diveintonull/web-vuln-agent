@@ -155,17 +155,39 @@ def test_deterministic_oracles_confirm_and_reject() -> None:
     ssti_ok = oracle.verify(
         VulnType.SSTI,
         status_code=200,
-        body="Hello 4913!",
-        raw_expr="{{17*289}}",
-        evaluated_marker="4913",
+        body="Hello 599329!",
+        baseline_body="Hello world!",
+        raw_expr="{{739*811}}",
+        evaluated_marker="599329",
     )
     assert ssti_ok.confirmed is True
+
+    ssti_low_entropy = oracle.verify(
+        VulnType.SSTI,
+        status_code=200,
+        body="Hello 4!",
+        baseline_body="Hello world!",
+        raw_expr="{{2*2}}",
+        evaluated_marker="4",
+    )
+    assert ssti_low_entropy.confirmed is False
+
+    ssti_in_baseline = oracle.verify(
+        VulnType.SSTI,
+        status_code=200,
+        body="Build 599329",
+        baseline_body="Build 599329",
+        raw_expr="{{739*811}}",
+        evaluated_marker="599329",
+    )
+    assert ssti_in_baseline.confirmed is False
 
     ssti_reflected = oracle.verify(
         VulnType.SSTI,
         status_code=200,
-        body="Hello {{17*289}} 4913",
-        raw_expr="{{17*289}}",
-        evaluated_marker="4913",
+        body="Hello {{739*811}} 599329",
+        baseline_body="Hello world!",
+        raw_expr="{{739*811}}",
+        evaluated_marker="599329",
     )
     assert ssti_reflected.confirmed is False

@@ -216,6 +216,16 @@ class MCPToolRouter:
                 parameters={"type": "object", "properties": {}, "required": []},
                 local_handler=ss.start_oob_listener if ss else None,
             )
+            self.tools["get_ssti_challenge"] = ToolDefinition(
+                name="get_ssti_challenge",
+                server_name="sandbox_server",
+                description=(
+                    "Fetch the server-generated high-entropy arithmetic operands (>=6-digit "
+                    "product) required for deterministic SSTI verification."
+                ),
+                parameters={"type": "object", "properties": {}, "required": []},
+                local_handler=ss.get_ssti_challenge if ss else None,
+            )
             self.tools["http_probe"] = ToolDefinition(
                 name="http_probe",
                 server_name="sandbox_server",
@@ -353,12 +363,14 @@ class MCPToolRouter:
         else:
             return {"error": f"No backend bound for tool: {tool_name}"}
 
+        allowed_arg_keys = frozenset((defn.parameters.get("properties") or {}).keys())
         return await self.guard_client.invoke(
             actor=actor,
             server_name=defn.server_name,
             tool_name=tool_name,
             arguments=arguments,
             local_handler=handler,
+            allowed_arg_keys=allowed_arg_keys,
         )
 
 

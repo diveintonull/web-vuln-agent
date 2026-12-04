@@ -38,6 +38,7 @@ class OrchestratorConfig:
     max_verify_rounds: int = 4
     run_patch: bool = True
     oracle_context: dict[str, Any] = field(default_factory=dict)
+    identities: dict[str, dict[str, str]] = field(default_factory=dict)
     smoke_requests: list[dict[str, Any]] = field(default_factory=list)
     test_command: str = ""
     on_patch_applied: Callable[[], Awaitable[None]] | None = None
@@ -67,6 +68,8 @@ class AuditOrchestrator:
         self.config = config or OrchestratorConfig()
         self.code_service = code_service or CodeToolService(self.repo_path)
         self.sandbox_service = sandbox_service
+        if self.sandbox_service is not None and self.config.identities:
+            self.sandbox_service.set_identities(self.config.identities)
         self.patch_service = patch_service or PatchToolService(
             self.repo_path, sandbox_service=self.sandbox_service
         )

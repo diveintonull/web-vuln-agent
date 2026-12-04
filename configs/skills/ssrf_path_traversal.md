@@ -10,5 +10,5 @@
 - For Path Traversal / XXE: attempt to read the container's seeded canary or flag file (e.g. `/tmp/canary_secret` or the secret path defined in `Dockerfile` / app config) and verify exact match via `check_oracle(vuln_type="path_traversal")`.
 
 ## Minimal Remediation Pattern
-- For SSRF: parse URL, require `https`/`http`, resolve DNS and reject private/loopback/link-local IPs using `ipaddress`, and disable or re-validate HTTP redirects.
+- For SSRF: parse URL (`http`/`https` only), resolve all DNS records via `socket.getaddrinfo` and reject any private/loopback/link-local/reserved IP, connect directly to the validated resolved IP (preserving `Host` / TLS SNI to eliminate DNS rebinding TOCTOU), and disable HTTP redirects (or re-validate every redirect target).
 - For Path Traversal: normalize paths with `.resolve()` and enforce strict containment under the allowed root directory.

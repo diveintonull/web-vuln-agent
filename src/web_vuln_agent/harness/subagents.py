@@ -357,7 +357,20 @@ class ExploitVerifierAgent:
                 "the flag appears in an HTTP response, then call `check_oracle` with that "
                 "`probe_id`."
             )
-        verifier_tool_names = ["http_probe", "start_oob_listener", "check_oracle"]
+        identity_hint = ""
+        if self.sandbox_service.identity_bound:
+            identity_hint = (
+                f" Server-bound identities are active: {self.sandbox_service.identity_names} "
+                "(plus 'anonymous'). Pass ONLY `session_name` to select an identity — NEVER "
+                "set Authorization/Cookie/X-Auth-Token headers manually, and always record a "
+                "same-identity `baseline_probe_id` before calling `check_oracle` for IDOR."
+            )
+        verifier_tool_names = [
+            "http_probe",
+            "start_oob_listener",
+            "get_ssti_challenge",
+            "check_oracle",
+        ]
         for ro_tool in ("list_files", "read_file", "list_routes", "read_symbol"):
             if ro_tool in self.tool_router.tools:
                 verifier_tool_names.append(ro_tool)
@@ -367,9 +380,11 @@ class ExploitVerifierAgent:
                 "content": (
                     "You verify web vulnerability hypotheses inside a local isolated sandbox. "
                     "Use `http_probe` (returns a server-side `probe_id`), `start_oob_listener`, "
+                    "`get_ssti_challenge` (required for SSTI >=6-digit server operands), "
                     "and `check_oracle(vuln_type, probe_id, ...)` to gather deterministic oracle "
                     "evidence. Never pass raw HTTP bodies, status codes, or canaries to "
                     "`check_oracle`, and never repeat identical failing probes."
+                    + identity_hint
                     + flag_hint
                 ),
             },

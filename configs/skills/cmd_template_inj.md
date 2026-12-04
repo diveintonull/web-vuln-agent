@@ -7,7 +7,7 @@
 
 ## Sandbox Verification Strategy
 - For Command Injection / Deserialization: execute a safe read command to surface the sandbox's seeded canary/flag target (e.g. `/tmp/canary_secret` or the flag/secret path configured in `Dockerfile` / startup scripts) and verify via `check_oracle(vuln_type="cmd_injection")`.
-- For SSTI: submit a benign arithmetic template expression (e.g. `17*289`) and confirm via `check_oracle(vuln_type="ssti")` that the evaluated value appears without the raw expression.
+- For SSTI: first send a benign baseline `http_probe`, call `get_ssti_challenge` to obtain server-generated high-entropy arithmetic operands (>=6-digit product), submit the template expression, and confirm via `check_oracle(vuln_type="ssti", probe_id=..., baseline_probe_id=..., raw_expr=...)`.
 
 ## Minimal Remediation Pattern
 - Replace `shell=True` / `os.system` with `subprocess.run([...], shell=False)` and strict input allowlists.

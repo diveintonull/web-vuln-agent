@@ -43,27 +43,61 @@ curl -i -X POST -H 'X-Auth-Token: token-alice' -H 'Content-Type: application/jso
 ```diff
 --- a/services/webhook_service.py
 +++ b/services/webhook_service.py
-@@ -5,8 +5,19 @@
- import urllib.request
+@@ -2,11 +2,44 @@
  
+ from __future__ import annotations
  
+-import urllib.request
++import http.client
 +import ipaddress
 +import socket
++import ssl
 +from urllib.parse import urlparse
 +
 +
++class _PinnedHTTPSConnection(http.client.HTTPSConnection):
++    """Connect directly to a pre-validated IP while verifying TLS SNI against the hostname."""
++
++    def __init__(self, pinned_ip: str, sni_host: str, port: int, timeout: float) -> None:
++        super().__init__(pinned_ip, port, timeout=timeout, context=ssl.create_default_context())
++        self._sni_host = sni_host
++
++    def connect(self) -> None:
++        raw_sock = socket.create_connection((self.host, self.port), self.timeout)
++        self.sock = self._context.wrap_socket(raw_sock, server_hostname=self._sni_host)
+ 
+ 
  def fetch_remote_preview(target_url: str, timeout: float = 3.0) -> str:
 -    """Deliberate SSRF fixture: fetches an unvalidated user-supplied URL."""
-+    """Fetch preview URL after validating scheme and blocking private/loopback IPs."""
+-    req = urllib.request.Request(target_url, headers={"User-Agent": "FixturePreview/1.0"})
+-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+-        return resp.read(2048).decode("utf-8", errors="replace")
++    """Fetch preview URL by pinning validated global IP and rejecting redirects."""
 +    parsed = urlparse(target_url)
 +    if parsed.scheme not in ("http", "https") or not parsed.hostname:
 +        raise ValueError("invalid URL")
-+    ip = ipaddress.ip_address(socket.gethostbyname(parsed.hostname))
-+    if ip.is_private or ip.is_loopback or ip.is_link_local:
-+        raise ValueError("blocked internal target")
-     req = urllib.request.Request(target_url, headers={"User-Agent": "FixturePreview/1.0"})
-     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-         return resp.read(2048).decode("utf-8", errors="replace")
++    port = parsed.port or (443 if parsed.scheme == "https" else 80)
++    infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
++    if not infos:
++        raise ValueError("unable to resolve host")
++    validated_ips = [ipaddress.ip_address(info[4][0]) for info in infos]
++    if any(not ip.is_global for ip in validated_ips):
++        raise ValueError("blocked non-global target IP")
++    pinned_ip = str(validated_ips[0])
++    path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
++    conn: http.client.HTTPConnection = (
++        _PinnedHTTPSConnection(pinned_ip, parsed.hostname, port, timeout)
++        if parsed.scheme == "https"
++        else http.client.HTTPConnection(pinned_ip, port, timeout=timeout)
++    )
++    try:
++        conn.request("GET", path, headers={"Host": parsed.netloc, "User-Agent": "FixturePreview/1.0"})
++        resp = conn.getresponse()
++        if 300 <= resp.status < 400:
++            raise ValueError("HTTP redirects are not allowed")
++        return resp.read(2048).decode("utf-8", errors="replace")
++    finally:
++        conn.close()
 ```
 
 ### 2. [CRITICAL] SQL Injection in GET /api/orders/search

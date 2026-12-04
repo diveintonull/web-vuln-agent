@@ -31,12 +31,13 @@ _FORBIDDEN_ORACLE_ARGS = frozenset(
         "attacker_canary",
         "canary_markers",
         "canary_secret",
+        "trusted_context",
+        "oracle_context",
+        "flag_secret",
     }
 )
 
-_ALLOWED_TEST_BINARIES = frozenset(
-    {"pytest", "python", "python3", "uv", "go", "npm", "npx", "node"}
-)
+_ALLOWED_TEST_BINARIES = frozenset({"pytest", "go", "npm", "python", "python3"})
 _FORBIDDEN_SHELL_TOKENS = (";", "&&", "||", "|", "`", "$(", ">", "<", "\n", "\r")
 
 _ACTOR_TOOL_ACL: dict[str, frozenset[str]] = {
@@ -53,6 +54,7 @@ _ACTOR_TOOL_ACL: dict[str, frozenset[str]] = {
         {
             "sandbox_server.http_probe",
             "sandbox_server.start_oob_listener",
+            "sandbox_server.get_ssti_challenge",
             "sandbox_server.check_oracle",
             "code_server.list_routes",
             "code_server.read_symbol",
@@ -99,6 +101,7 @@ class LocalPolicyEngine:
         server_name: str,
         tool_name: str,
         arguments: dict[str, Any],
+        allowed_arg_keys: frozenset[str] | None = None,
     ) -> PolicyDecision:
         qualified = f"{server_name}.{tool_name}"
 
@@ -114,6 +117,18 @@ class LocalPolicyEngine:
                 return PolicyDecision(
                     decision="deny",
                     reason=f"actor '{actor}' is not permitted to invoke '{qualified}'",
+                )
+
+        # 1b. Strict schema parameter whitelist (blocks undeclared/smuggled kwargs)
+        if allowed_arg_keys is not None:
+            unknown_keys = sorted(set(arguments.keys()) - allowed_arg_keys)
+            if unknown_keys:
+                return PolicyDecision(
+                    decision="deny",
+                    reason=(
+                        f"unexpected parameter(s) rejected by schema whitelist for '{qualified}': "
+                        f"{', '.join(unknown_keys)}"
+                    ),
                 )
 
         # 2. Anti-forgery gate on check_oracle (blocks LLM-fabricated evidence fields)
@@ -219,6 +234,26 @@ class LocalPolicyEngine:
                                 f"run_tests executable '{binary}' is not an allowed test runner"
                             ),
                         )
+                    if binary in ("python", "python3") and (
+                        len(parts) < 3 or parts[1] != "-m" or parts[2] not in ("pytest", "unittest")
+                    ):
+                        return PolicyDecision(
+                            decision="deny",
+                            reason=(
+                                "run_tests python invocation is restricted to "
+                                "'-m pytest' or '-m unittest'"
+                            ),
+                        )
+                    if binary == "go" and (len(parts) < 2 or parts[1] != "test"):
+                        return PolicyDecision(
+                            decision="deny",
+                            reason="run_tests go invocation is restricted to 'go test'",
+                        )
+                    if binary == "npm" and (len(parts) < 2 or parts[1] != "test"):
+                        return PolicyDecision(
+                            decision="deny",
+                            reason="run_tests npm invocation is restricted to 'npm test'",
+                        )
 
         return PolicyDecision(decision="allow", reason="local policy ok")
 
@@ -274,6 +309,7 @@ class MCPGuardClient:
         tool_name: str,
         arguments: dict[str, Any],
         local_handler: Callable[..., Any],
+        allowed_arg_keys: frozenset[str] | None = None,
     ) -> Any:
         """Invoke an MCP tool gated by remote mcp-guard (if configured) and local policy."""
         start = time.monotonic()
@@ -352,6 +388,7 @@ class MCPGuardClient:
                 server_name=server_name,
                 tool_name=tool_name,
                 arguments=arguments,
+                allowed_arg_keys=allowed_arg_keys,
             )
             if local_decision.decision == "deny":
                 if self.tracer:

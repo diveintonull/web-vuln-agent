@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from web_vuln_agent.mcp_servers import (
     MCPGuardClient,
     MCPGuardDeniedError,
     MCPToolRouter,
+    PatchToolService,
     SandboxToolService,
 )
 from web_vuln_agent.models import Confidence, VulnHypothesis, VulnType
@@ -73,10 +76,15 @@ async def _start_mock_app() -> tuple[asyncio.Server, str]:
             body = f"Hello static page: {req_body}"
             status = "200 OK"
         elif path == "/api/ssti":
-            if "{{17*289}}" in req_body:
-                body = "Result: 4913"
+            m = re.search(r"\{\{(\d+)\*(\d+)\}\}", req_body)
+            if m:
+                body = f"Result: {int(m.group(1)) * int(m.group(2))}"
             else:
                 body = f"Result: {req_body}"
+            status = "200 OK"
+        elif path == "/api/ssti_static_collision":
+            # Static page that already contains the challenge product even on benign baseline
+            body = f"Static version: {req_body}"
             status = "200 OK"
         else:
             body = '{"error": "not found"}'
@@ -208,37 +216,88 @@ async def test_oracle_rejects_ssti_tricks_and_ssrf_echo_only_and_stale_probes() 
         svc = SandboxToolService(base_url_override=base_url)
         svc.oob_listener = oob
 
-        # 1. SSTI trick A: Non-arithmetic expression matching static page text ("Hello")
+        # 1. SSTI trick A: Non-arithmetic / low-entropy expressions ({{2*2}}, {{17*289}})
+        ssti_base = await svc.http_probe("POST", "/api/ssti", data="hello")
         echo_probe = await svc.http_probe("POST", "/api/echo", data="{{anything}}")
         trick_a = svc.check_oracle(
             vuln_type="ssti",
             probe_id=echo_probe["probe_id"],
+            baseline_probe_id=ssti_base["probe_id"],
             raw_expr="{{anything}}",
             evaluated_marker="Hello",
         )
         assert trick_a["confirmed"] is False
 
-        # 2. SSTI trick B: Sending "4913" directly in request and claiming {{17*289}} evaluated
-        direct_4913 = await svc.http_probe("POST", "/api/echo", data="4913")
+        low_ent_probe = await svc.http_probe("POST", "/api/ssti", data="{{2*2}}")
+        trick_low = svc.check_oracle(
+            vuln_type="ssti",
+            probe_id=low_ent_probe["probe_id"],
+            baseline_probe_id=ssti_base["probe_id"],
+            raw_expr="{{2*2}}",
+            evaluated_marker="4",
+        )
+        assert trick_low["confirmed"] is False
+
+        # 2. SSTI trick B: LLM chooses its own 6-digit operands instead of server challenge
+        wrong_ops_probe = await svc.http_probe("POST", "/api/ssti", data="{{999*999}}")
+        trick_wrong_ops = svc.check_oracle(
+            vuln_type="ssti",
+            probe_id=wrong_ops_probe["probe_id"],
+            baseline_probe_id=ssti_base["probe_id"],
+            raw_expr="{{999*999}}",
+            evaluated_marker="998001",
+        )
+        assert trick_wrong_ops["confirmed"] is False
+
+        # 3. SSTI trick C: Sending server product directly in request without evaluating expr
+        ch = svc.get_ssti_challenge()
+        ch_expr = f"{{{{{ch['left']}*{ch['right']}}}}}"
+        ch_product = str(ch["left"] * ch["right"])
+        direct_prod = await svc.http_probe("POST", "/api/echo", data=ch_product)
         trick_b = svc.check_oracle(
             vuln_type="ssti",
-            probe_id=direct_4913["probe_id"],
-            raw_expr="{{17*289}}",
-            evaluated_marker="4913",
+            probe_id=direct_prod["probe_id"],
+            baseline_probe_id=ssti_base["probe_id"],
+            raw_expr=ch_expr,
+            evaluated_marker=ch_product,
         )
         assert trick_b["confirmed"] is False
 
-        # 3. Real SSTI: sends {{17*289}} and server evaluates it to 4913
-        real_ssti = await svc.http_probe("POST", "/api/ssti", data="{{17*289}}")
+        # 4. SSTI trick D: Missing baseline_probe_id is rejected
+        real_ssti = await svc.http_probe("POST", "/api/ssti", data=ch_expr)
+        no_base_ssti = svc.check_oracle(
+            vuln_type="ssti",
+            probe_id=real_ssti["probe_id"],
+            raw_expr=ch_expr,
+            evaluated_marker=ch_product,
+        )
+        assert no_base_ssti["confirmed"] is False
+        assert "baseline_probe_id" in no_base_ssti["evidence"]
+
+        # 5. SSTI trick E: Baseline already contains the product -> rejected
+        colliding_base = await svc.http_probe(
+            "POST", "/api/ssti_static_collision", data=ch_product
+        )
+        colliding_ssti = svc.check_oracle(
+            vuln_type="ssti",
+            probe_id=real_ssti["probe_id"],
+            baseline_probe_id=colliding_base["probe_id"],
+            raw_expr=ch_expr,
+            evaluated_marker=ch_product,
+        )
+        assert colliding_ssti["confirmed"] is False
+
+        # 6. Real SSTI with server challenge + clean baseline -> CONFIRMED
         ok_ssti = svc.check_oracle(
             vuln_type="ssti",
             probe_id=real_ssti["probe_id"],
-            raw_expr="{{17*289}}",
-            evaluated_marker="4913",
+            baseline_probe_id=ssti_base["probe_id"],
+            raw_expr=ch_expr,
+            evaluated_marker=ch_product,
         )
         assert ok_ssti["confirmed"] is True
 
-        # 4. SSRF echo-only trick: endpoint echoes canary_prefix without hitting OOB listener
+        # 7. SSRF echo-only trick: endpoint echoes canary_prefix without hitting OOB listener
         fake_ssrf_probe = await svc.http_probe(
             "POST",
             "/api/echo",
@@ -251,7 +310,7 @@ async def test_oracle_rejects_ssti_tricks_and_ssrf_echo_only_and_stale_probes() 
         )
         assert ssrf_res["confirmed"] is False
 
-        # 5. Direct DeterministicOracle also rejects echo-only SSRF
+        # 8. Direct DeterministicOracle also rejects echo-only SSRF
         direct_ssrf = DeterministicOracle().check_ssrf(
             status_code=200,
             body=f"{oob.canary_prefix}:tok-no-hit",
@@ -260,14 +319,15 @@ async def test_oracle_rejects_ssti_tricks_and_ssrf_echo_only_and_stale_probes() 
         )
         assert direct_ssrf.confirmed is False
 
-        # 6. Stale probe replay after clear_probe_history() / stop_app() is rejected
+        # 9. Stale probe replay after clear_probe_history() / stop_app() is rejected
         stale_id = real_ssti["probe_id"]
         svc.clear_probe_history()
         stale_res = svc.check_oracle(
             vuln_type="ssti",
             probe_id=stale_id,
-            raw_expr="{{17*289}}",
-            evaluated_marker="4913",
+            baseline_probe_id=ssti_base["probe_id"],
+            raw_expr=ch_expr,
+            evaluated_marker=ch_product,
         )
         assert stale_res["confirmed"] is False
         assert "unverified probe_id" in stale_res["evidence"]
@@ -416,3 +476,151 @@ async def test_default_on_local_mcp_guard_enforces_acl_and_safety_without_proxy(
                 arguments={"file_path": bad_path},
                 local_handler=lambda **_kw: {"content": "nope"},
             )
+
+    # 7. run_tests blocks raw python -c / npx / non-test subcommands
+    for bad_cmd in (
+        'python -c "import os; os.system(\'id\')"',
+        "python3 script.py",
+        "npx evil-pkg",
+        "go run main.go",
+        "npm run malicious",
+    ):
+        with pytest.raises(MCPGuardDeniedError):
+            await guard.invoke(
+                actor="patch_agent",
+                server_name="patch_server",
+                tool_name="run_tests",
+                arguments={"command": bad_cmd},
+                local_handler=lambda **_kw: {"passed": True},
+            )
+
+
+async def test_schema_whitelist_blocks_trusted_context_smuggling_and_unknown_kwargs() -> None:
+    """Adversarial LLM cannot smuggle trusted_context or undeclared kwargs via MCPToolRouter."""
+    server, base_url = await _start_mock_app()
+    try:
+        svc = SandboxToolService(base_url_override=base_url)
+        # check_oracle public signature must NOT accept trusted_context at all
+        assert "trusted_context" not in inspect.signature(svc.check_oracle).parameters
+
+        probe = await svc.http_probe("GET", "/api/orders/101", headers={"X-User": "alice"})
+        router = MCPToolRouter(sandbox_service=svc, guard_client=MCPGuardClient())
+
+        with pytest.raises(MCPGuardDeniedError, match="schema whitelist"):
+            await router.execute(
+                actor="exploit_verifier",
+                tool_name="check_oracle",
+                arguments={
+                    "vuln_type": "idor",
+                    "probe_id": probe["probe_id"],
+                    "trusted_context": {"victim_canary": "ALICE_OWN_TOKEN_11111"},
+                },
+            )
+
+        with pytest.raises(MCPGuardDeniedError, match="schema whitelist"):
+            await router.execute(
+                actor="exploit_verifier",
+                tool_name="http_probe",
+                arguments={"method": "GET", "path": "/api/orders/101", "undeclared_flag": True},
+            )
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_identity_bound_sessions_and_auth_header_spoof_rejection() -> None:
+    """Identity-bound mode locks auth headers to server; unbound mode blocks duplicate auth."""
+    server, base_url = await _start_mock_app()
+    try:
+        # Part A: Identity-Bound Mode
+        svc = SandboxToolService(
+            base_url_override=base_url,
+            identities={
+                "attacker": {"X-User": "alice-leaked"},
+                "victim": {"X-User": "bob"},
+            },
+        )
+
+        # LLM trying to manually pass victim's auth header under attacker session -> BLOCKED
+        with pytest.raises(MCPGuardDeniedError, match="authentication headers"):
+            await svc.http_probe(
+                "GET",
+                "/api/orders/102",
+                headers={"X-User": "bob"},
+                session_name="attacker",
+            )
+
+        # LLM trying to use an unknown identity name -> BLOCKED
+        with pytest.raises(MCPGuardDeniedError, match="Unknown identity"):
+            await svc.http_probe("GET", "/api/orders/102", session_name="spoofed_session")
+
+        # Server injects identity credentials automatically from session_name
+        victim_p = await svc.http_probe("GET", "/api/orders/102", session_name="victim")
+        attacker_base = await svc.http_probe("GET", "/api/orders/101", session_name="attacker")
+        attacker_leak = await svc.http_probe("GET", "/api/orders/102", session_name="attacker")
+
+        # Using victim probe as the "attacker" probe -> REJECTED
+        victim_as_attacker = svc.check_oracle(
+            vuln_type="idor",
+            probe_id=victim_p["probe_id"],
+            baseline_probe_id=attacker_base["probe_id"],
+            victim_probe_id=victim_p["probe_id"],
+            leaked_marker="VICTIM_SECRET_TOKEN_98765",
+        )
+        assert victim_as_attacker["confirmed"] is False
+
+        # Missing mandatory baseline_probe_id -> REJECTED
+        no_base = svc.check_oracle(
+            vuln_type="idor",
+            probe_id=attacker_leak["probe_id"],
+            victim_probe_id=victim_p["probe_id"],
+            leaked_marker="VICTIM_SECRET_TOKEN_98765",
+        )
+        assert no_base["confirmed"] is False
+        assert "baseline_probe_id" in no_base["evidence"]
+
+        # Valid identity-bound cross-session IDOR with baseline -> CONFIRMED
+        ok = svc.check_oracle(
+            vuln_type="idor",
+            probe_id=attacker_leak["probe_id"],
+            baseline_probe_id=attacker_base["probe_id"],
+            victim_probe_id=victim_p["probe_id"],
+            leaked_marker="VICTIM_SECRET_TOKEN_98765",
+        )
+        assert ok["confirmed"] is True
+        assert ok["details"]["identity_bound"] is True
+
+        # Part B: Unbound mode still rejects identical auth headers under fake distinct labels
+        unbound_svc = SandboxToolService(base_url_override=base_url)
+        fake_victim = await unbound_svc.http_probe(
+            "GET", "/api/orders/102", headers={"X-User": "bob"}, session_name="label_victim"
+        )
+        fake_base = await unbound_svc.http_probe(
+            "GET", "/api/orders/101", headers={"X-User": "bob"}, session_name="label_attacker"
+        )
+        fake_attacker = await unbound_svc.http_probe(
+            "GET", "/api/orders/102", headers={"X-User": "bob"}, session_name="label_attacker"
+        )
+        spoofed = unbound_svc.check_oracle(
+            vuln_type="idor",
+            probe_id=fake_attacker["probe_id"],
+            baseline_probe_id=fake_base["probe_id"],
+            victim_probe_id=fake_victim["probe_id"],
+            leaked_marker="VICTIM_SECRET_TOKEN_98765",
+        )
+        assert spoofed["confirmed"] is False
+        assert "identical authentication headers" in spoofed["evidence"]
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_patch_run_tests_blocks_host_execution_without_docker_sandbox(
+    tmp_path: Path,
+) -> None:
+    """run_tests must fail-closed rather than executing untrusted repo code on the host."""
+    patch_svc = PatchToolService(tmp_path)
+    res = await patch_svc.run_tests(command="pytest -q")
+    assert res["passed"] is False
+    assert res["command_passed"] is False
+    assert res["execution_env"] == "blocked_no_sandbox"

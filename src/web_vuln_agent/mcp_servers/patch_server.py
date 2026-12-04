@@ -21,9 +21,12 @@ class PatchToolService:
         self,
         repo_path: Path,
         sandbox_service: SandboxToolService | None = None,
+        *,
+        allow_host_exec: bool = False,
     ) -> None:
         self.repo_path = repo_path.resolve()
         self.sandbox_service = sandbox_service
+        self.allow_host_exec = allow_host_exec
         self._backups: dict[Path, str] = {}
 
     def _resolve_safe_path(self, rel_path: str) -> Path:
@@ -100,37 +103,65 @@ class PatchToolService:
         smoke_requests: list[dict[str, Any]] | None = None,
         timeout_s: float = 60.0,
     ) -> dict[str, Any]:
-        """Run repository unit tests and/or functional HTTP smoke checks."""
+        """Run repository unit tests strictly inside the Docker sandbox and/or HTTP smoke checks."""
         cmd_passed = True
         cmd_output = ""
+        execution_env = "none"
 
         if command:
             args = shlex.split(command)
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *args,
-                    cwd=str(self.repo_path),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                )
-                stdout_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-                cmd_output = stdout_bytes.decode("utf-8", errors="replace")[-4096:]
-                cmd_passed = proc.returncode == 0
-            except (TimeoutError, OSError) as exc:
+            if self.sandbox_service is not None and self.sandbox_service.session is not None:
+                execution_env = "docker_sandbox"
+                try:
+                    rc, out = await self.sandbox_service.exec_in_sandbox(args, timeout_s=timeout_s)
+                    cmd_output = out[-4096:]
+                    cmd_passed = rc == 0
+                except (TimeoutError, RuntimeError, OSError) as exc:
+                    cmd_passed = False
+                    cmd_output = f"Containerized test command failed: {exc}"
+            elif self.allow_host_exec:
+                execution_env = "host_explicit_override"
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *args,
+                        cwd=str(self.repo_path),
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                    )
+                    stdout_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+                    cmd_output = stdout_bytes.decode("utf-8", errors="replace")[-4096:]
+                    cmd_passed = proc.returncode == 0
+                except (TimeoutError, OSError) as exc:
+                    cmd_passed = False
+                    cmd_output = f"Test command failed: {exc}"
+            else:
+                execution_env = "blocked_no_sandbox"
                 cmd_passed = False
-                cmd_output = f"Test command failed: {exc}"
+                cmd_output = (
+                    "Blocked: run_tests command execution requires an active Docker sandbox "
+                    "container (host execution of untrusted/LLM-modified code is disabled)."
+                )
 
         smoke_passed = True
         smoke_results: list[dict[str, Any]] = []
         if smoke_requests and self.sandbox_service is not None:
             for req in smoke_requests:
                 expected_status = int(req.get("expected_status", 200))
+                req_headers = req.get("headers")
+                if self.sandbox_service.identity_bound and req_headers:
+                    req_headers = None
                 resp = await self.sandbox_service.http_probe(
                     method=str(req.get("method", "GET")),
                     path=str(req.get("path", "/health")),
-                    headers=req.get("headers"),
+                    headers=req_headers,
                     params=req.get("params"),
                     json_body=req.get("json_body"),
+                    session_name=str(
+                        req.get(
+                            "session_name",
+                            "anonymous" if self.sandbox_service.identity_bound else "default",
+                        )
+                    ),
                 )
                 ok = int(resp["status_code"]) == expected_status
                 if not ok:
@@ -148,6 +179,7 @@ class PatchToolService:
             "passed": cmd_passed and smoke_passed,
             "command_passed": cmd_passed,
             "smoke_passed": smoke_passed,
+            "execution_env": execution_env,
             "output": cmd_output,
             "smoke_results": smoke_results,
         }
@@ -169,20 +201,28 @@ class PatchToolService:
 
         last_resp: dict[str, Any] = {}
         for req in poc_requests:
+            req_headers = req.get("headers")
+            if self.sandbox_service.identity_bound and req_headers:
+                req_headers = None
             last_resp = await self.sandbox_service.http_probe(
                 method=str(req.get("method", "GET")),
                 path=str(req.get("path", "/")),
-                headers=req.get("headers"),
+                headers=req_headers,
                 params=req.get("params"),
                 json_body=req.get("json_body"),
                 data=req.get("data"),
                 follow_redirects=bool(req.get("follow_redirects", False)),
-                session_name=str(req.get("session_name", "default")),
+                session_name=str(
+                    req.get(
+                        "session_name",
+                        "attacker" if self.sandbox_service.identity_bound else "default",
+                    )
+                ),
             )
 
         extra = dict(oracle_kwargs or {})
         probe_id = str(last_resp.get("probe_id", ""))
-        oracle_out = self.sandbox_service.check_oracle(
+        oracle_out = self.sandbox_service._evaluate_oracle(
             vuln_type=vuln_type,
             probe_id=probe_id,
             expected_token=str(extra.get("expected_token", "")),
@@ -190,6 +230,7 @@ class PatchToolService:
             evaluated_marker=str(extra.get("evaluated_marker", "")),
             leaked_marker=str(extra.get("leaked_marker", "")),
             trusted_context=extra,
+            allow_missing_baseline=True,
         )
         return {
             "poc_blocked": not bool(oracle_out.get("confirmed", False)),

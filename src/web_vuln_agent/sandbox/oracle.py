@@ -24,8 +24,18 @@ _SSTI_ARITH_PATTERN = re.compile(
 )
 
 
+_SSTI_MIN_DIGITS = 6
+
+
+def generate_ssti_challenge() -> tuple[int, int, str]:
+    """Generate a high-entropy server-side arithmetic SSTI challenge (product >= 6 digits)."""
+    left = 317 + secrets.randbelow(681)  # [317, 997]
+    right = 317 + secrets.randbelow(681)  # [317, 997]
+    return left, right, str(left * right)
+
+
 def _evaluate_safe_ssti_arithmetic(raw_expr: str) -> str | None:
-    """Safely evaluate simple arithmetic template probes (e.g. {{17*289}} -> '4913')."""
+    """Safely evaluate simple arithmetic template probes (e.g. {{739*811}} -> '599329')."""
     match = _SSTI_ARITH_PATTERN.match(raw_expr.strip())
     if not match:
         return None
@@ -294,6 +304,9 @@ class DeterministicOracle:
         raw_expr: str,
         evaluated_marker: str = "",
         request_payload: str = "",
+        baseline_body: str = "",
+        expected_challenge_value: str = "",
+        min_digits: int = _SSTI_MIN_DIGITS,
     ) -> OracleResult:
         computed = _evaluate_safe_ssti_arithmetic(raw_expr)
         if computed is None:
@@ -303,10 +316,30 @@ class DeterministicOracle:
                 status_code=status_code,
                 evidence=(
                     f"Rejected non-deterministic SSTI probe '{raw_expr}': "
-                    "must be a simple arithmetic template expression (e.g. {{17*289}})."
+                    "must be a simple arithmetic template expression (e.g. {{739*811}})."
                 ),
             )
         expected = computed
+        if len(expected.lstrip("-")) < min_digits:
+            return OracleResult(
+                confirmed=False,
+                oracle_type="ssti",
+                status_code=status_code,
+                evidence=(
+                    f"Rejected low-entropy SSTI expression '{raw_expr}' -> '{expected}': "
+                    f"evaluated result must be at least {min_digits} digits."
+                ),
+            )
+        if expected_challenge_value and expected != expected_challenge_value:
+            return OracleResult(
+                confirmed=False,
+                oracle_type="ssti",
+                status_code=status_code,
+                evidence=(
+                    f"SSTI expression '{raw_expr}' evaluated to '{expected}', which does not "
+                    "match the server-issued SSTI challenge operands."
+                ),
+            )
         if evaluated_marker and evaluated_marker != expected:
             return OracleResult(
                 confirmed=False,
@@ -338,6 +371,16 @@ class DeterministicOracle:
                         "in the outgoing HTTP request."
                     ),
                 )
+        if baseline_body and expected in baseline_body:
+            return OracleResult(
+                confirmed=False,
+                oracle_type="ssti",
+                status_code=status_code,
+                evidence=(
+                    f"SSTI rejected: evaluated value '{expected}' already appeared in "
+                    "the benign baseline response."
+                ),
+            )
         if expected in body and raw_expr not in body:
             return OracleResult(
                 confirmed=True,
@@ -346,7 +389,7 @@ class DeterministicOracle:
                 matched_canary=expected,
                 evidence=(
                     f"SSTI confirmed: template expression '{raw_expr}' evaluated "
-                    f"server-side to '{expected}'."
+                    f"server-side to '{expected}' (absent from baseline)."
                 ),
             )
         return OracleResult(
@@ -396,6 +439,8 @@ class DeterministicOracle:
                 raw_expr=str(kwargs.get("raw_expr", "")),
                 evaluated_marker=str(kwargs.get("evaluated_marker", "")),
                 request_payload=str(kwargs.get("request_payload", "")),
+                baseline_body=str(kwargs.get("baseline_body", "")),
+                expected_challenge_value=str(kwargs.get("expected_challenge_value", "")),
             )
         return OracleResult(
             confirmed=False,
