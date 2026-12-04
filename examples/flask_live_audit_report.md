@@ -1,5 +1,7 @@
 # Security Audit Report — `web-vuln-agent`
 
+> **Execution Note**: Container build/isolation, HTTP probes, local OOB SSRF callbacks, deterministic Oracle checks, minimal patches, Docker image rebuilds, and post-patch regression checks in this sample were executed **live against a real Docker container** (`tests/fixtures/vuln_flask_app`). The reasoning steps were driven by a **deterministic mock LLM driver** (no external LLM API key required), so `Total Tokens` and `Estimated LLM Cost` below are synthetic demo values.
+
 ## Executive Summary
 
 | Metric | Value |

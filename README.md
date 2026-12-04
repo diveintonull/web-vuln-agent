@@ -9,10 +9,10 @@
   - Intra- and inter-procedural Python AST taint analysis (`analysis/taint.py`) distinguishes safe parameterized SQL (`execute("... ?", (x,))`) and safe `subprocess.run([...], shell=False)` from dynamically interpolated sinks, injecting `Static Taint Flow Hints` directly into 4k–8k token slices.
 - **Native Tool-Calling ReAct Loop + Real MCP stdio Protocol**:
   - `StaticAuditAgent`, `ExploitVerifierAgent`, and `PatchAgent` run multi-turn OpenAI Function Calling loops with live `ContextManager` token/turn compaction and `E3_EXPLOIT_LOOP` duplicate payload guards.
-  - `MCPToolRouter` dispatches over either live **MCP stdio JSON-RPC** (`mcp.client.stdio`) or in-process services, gating **every tool call** through fail-closed `MCPGuardClient` policy enforcement and JSONL telemetry.
-- **Hardened Docker Sandbox + Deterministic Oracles**:
+  - `MCPToolRouter` dispatches over either live **MCP stdio JSON-RPC** (`mcp.client.stdio`) or in-process services, gating **every tool call** through a **default-on local Fail-Closed `MCPGuardClient` policy engine** (least-privilege actor ACLs, oracle anti-forgery, path/command guards) with optional external `mcp-guard` proxy forwarding and JSONL telemetry.
+- **Hardened Docker Sandbox + Unforgeable Probe-Bound Oracles**:
   - Launches target applications with `--cap-drop=ALL`, read-only rootfs + `noexec,nosuid` `/tmp` tmpfs, `internal=True` outbound-blocked Docker bridge, CPU/RAM/PID quotas, automatic BuildKit fallback, and IPAM bridge gateway routing for local OOB callbacks.
-  - Only promotes findings to `Confirmed` when a **Deterministic Oracle** succeeds (IDOR dual-session canary, SQLi differential canary/error/timing, SSRF local OOB callback, Path Traversal/RCE randomized `/tmp/canary_secret`, SSTI evaluation).
+  - **Strict Oracle Trust Boundary**: `http_probe` records immutable server-side `ProbeRecord` entries keyed by `probe_id` (cleared on stop/restart); `check_oracle` accepts only `probe_id` references — never raw `status_code`, `body`, or pre-seeded canaries from the LLM. Confirms findings only on server-verified evidence (IDOR dual-session/trusted canary, SQLi differential canary/error/baseline-anchored timing, SSRF strict server-side OOB hit, Path Traversal/RCE randomized `/tmp/canary_secret`, SSTI request-verified arithmetic evaluation).
   - Automated minimal patching with diff-size guard, atomic rollback, **Docker image rebuild & container restart**, and dual regression (`rerun_poc` blocked + smoke/unit tests passing).
 - **Dual Product Modes & Interactive Trace Viewer**:
   - **Full Repo Mode (`scan`)** & **GitHub PR Incremental Mode (`pr-audit` + `github-action/action.yml`)** using `git diff` reverse callgraph impact analysis.
@@ -29,7 +29,7 @@ Verified end-to-end against real hardened Docker containers (`tests/test_docker_
 | `benchmarks/targets/go_gin_ops` | Go 1.22 / Gin | IDOR, Command Injection | Verified (cross-package AST) | Ready | Ready |
 | `benchmarks/targets/express_webhooks` | Node 22 / Express | SSRF, Path Traversal | Verified (cross-module AST) | Ready | Ready |
 
-Sample live-captured artifacts from running against the real Flask Docker container:
+Sample pipeline artifacts captured against a **real hardened Flask Docker container** (real HTTP probes, OOB callbacks, patches, and container rebuilds; driven by a **deterministic mock LLM driver** without external API calls, so token/cost fields are synthetic):
 - Audit Report (with Oracle evidence, `curl` PoCs, and unified diffs): [examples/flask_live_audit_report.md](examples/flask_live_audit_report.md)
 - Execution Trace (JSONL, `mcp-guard` compatible): [examples/flask_live_trace.jsonl](examples/flask_live_trace.jsonl)
 - Interactive Execution Timeline (standalone HTML): [examples/flask_live_timeline.html](examples/flask_live_timeline.html)

@@ -14,9 +14,9 @@ flowchart TD
     Planner --> EV["ExploitVerifierAgent<br/>(Multi-step Cookie Jar + E3 Loop Guard)"]
     Planner --> PA["PatchAgent<br/>(Diff-Size Guard + Atomic Rollback)"]
 
-    SA & EV & PA --> Guard["Optional mcp-guard Proxy Bridge<br/>(Fail-Closed Policy + JSONL Telemetry)"]
+    SA & EV & PA --> Guard["Default-On Local Policy + Optional mcp-guard Proxy<br/>(Fail-Closed ACL · Anti-Forgery · Path/Cmd Guards · JSONL Telemetry)"]
     Guard --> MCP["Standard MCP Tool Servers<br/>• code_server  • sandbox_server  • patch_server"]
-    MCP --> Sandbox["Hardened Docker Sandbox + DeterministicOracle<br/>(--cap-drop=ALL · Read-Only Root · Internal Net · Local OOB)"]
+    MCP --> Sandbox["Hardened Docker Sandbox + Probe-Bound Oracle<br/>(--cap-drop=ALL · Read-Only Root · Internal Net · Server Probe Registry)"]
     Sandbox --> Report["Markdown Report / GitHub PR Review / Eval Traces"]
 ```
 
@@ -34,20 +34,22 @@ flowchart TD
   - Read-only root filesystem with size-capped `noexec,nosuid` `/tmp` tmpfs
   - Isolated internal bridge network (blocking outbound internet access)
   - Strict CPU quota, memory limit, PID limit, startup health check timeout, and guaranteed failure rollback cleanup
-- **Anti-Hallucination Oracles (`oracle.py`)**:
-  - **IDOR / AuthZ**: Requires HTTP 2xx containing victim account canary (distinct from attacker canary).
-  - **SQLi**: Requires differential canary extraction, baseline-absent DB error signature, or deterministic time delta.
-  - **SSRF**: Verified via in-process `LocalOOBListener` callback receipt or canary echo.
+- **Unforgeable Probe-Bound Oracles (`oracle.py` & `sandbox_server.py`)**:
+  - Every `http_probe` stores an immutable server-side `ProbeRecord` (`probe_id`, request payload, session name, status code, body, elapsed time) and clears history on `stop_app` / `restart_app` to block stale replays.
+  - `check_oracle` NEVER accepts raw `status_code`, `body`, `baseline_body`, `elapsed_ms`, or pre-seeded canary secrets from LLM arguments — it resolves all runtime evidence exclusively by `probe_id` / `baseline_probe_id` / `victim_probe_id` plus harness-trusted context.
+  - **IDOR / AuthZ**: Requires HTTP 2xx containing harness-trusted victim canary OR a distinct-session `victim_probe_id` leak absent from attacker baseline.
+  - **SQLi**: Requires differential trusted-canary extraction, baseline-absent DB error signature, or baseline-anchored timing delta.
+  - **SSRF**: Requires an actual server-side TCP/HTTP callback received by `LocalOOBListener` (`oob_hit=True`; reflected echo alone is rejected).
   - **File Read / RCE**: Verified against per-session randomized `/tmp/canary_secret`.
-  - **SSTI**: Verified when evaluated result appears without raw template syntax.
+  - **SSTI**: Verified only when a deterministic arithmetic template expression (e.g. `{{17*289}}`) actually appeared in the recorded outgoing request, its evaluated integer (`4913`) did not appear in the request, and the evaluated integer appears in the response without the raw expression.
 
-### 2.3 MCP Tool Servers, Live stdio Client & `mcp-guard` Bridge (`src/web_vuln_agent/mcp_servers/`)
+### 2.3 MCP Tool Servers, Live stdio Client & Default-On `MCPGuardClient` (`src/web_vuln_agent/mcp_servers/`)
 All agent capabilities are exposed via official `mcp.server.MCPServer` instances and invoked through `MCPToolRouter`:
 - `code_server`: `list_routes`, `get_slice`, `read_symbol`
-- `sandbox_server`: `start_app`, `stop_app`, `restart_app`, `start_oob_listener`, `http_probe` (with per-session Cookie Jars & redirect tracing), `check_oracle`
+- `sandbox_server`: `start_app`, `stop_app`, `restart_app`, `start_oob_listener`, `http_probe` (with per-session Cookie Jars, redirect tracing, and immutable `probe_id` registry), `check_oracle` (probe-ID-only)
 - `patch_server`: `apply_patch` (workspace containment guard), `revert_patch`, `run_tests`, `rerun_poc`
 - `client.py`: `MCPStdioClient` (real `mcp.client.stdio` JSON-RPC subprocess transport) + `MCPToolRouter` (OpenAI function-calling schema generation + per-subagent allowlists).
-- `guard_proxy.py`: Mandatory fail-closed `MCPGuardClient` gating every tool call and emitting uniform JSONL trace telemetry (inspectable via `web-vuln-agent inspect-trace --html`).
+- `guard_proxy.py`: **Default-on** Fail-Closed `MCPGuardClient` with built-in `LocalPolicyEngine` (least-privilege actor-to-tool ACL, oracle anti-forgery key blocker, relative-only `http_probe` path guard, `apply_patch` path/size limits, and safe `run_tests` command allowlist), optionally layered with an external `mcp-guard` HTTP proxy (`MCP_GUARD_PROXY_URL`). Emits uniform JSONL trace telemetry inspectable via `web-vuln-agent inspect-trace --html`.
 
 ### 2.4 Resumable Long-Task Harness (`src/web_vuln_agent/harness/`)
 - **State Machine**: `RECON → STATIC_AUDIT → DYNAMIC_VERIFY → PATCH_AND_REGRESS → COMPLETED`
