@@ -135,3 +135,43 @@ async def read_record(record_id: int, user=Depends(get_current_user)):
     sliced = slicer.slice_route(route)
     assert sliced.has_auth is True
     assert "auth.py::get_current_user" in sliced.chain
+
+
+def test_slice_includes_module_globals_startup_hook_and_new_sinks(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(
+        """
+import urllib.request
+from fastapi import FastAPI
+from lxml import etree
+
+SECRET_KEY = "hardcoded-dev-secret"
+USERS = {"admin": "superpass"}
+app = FastAPI()
+
+@app.on_event("startup")
+async def startup_event():
+    USERS["seed"] = "seeded"
+
+@app.post("/fetch")
+async def fetch_avatar(url: str):
+    urllib.request.urlretrieve(url, "/tmp/img.png")
+    return {"ok": True}
+
+@app.post("/xml")
+async def parse_xml(payload: str):
+    return str(etree.fromstring(payload.encode()))
+""",
+        encoding="utf-8",
+    )
+
+    index = RepositoryIndex(tmp_path).build()
+    slicer = CallGraphSlicer(index)
+    fetch_route = next(r for r in index.routes if r.path == "/fetch")
+    fetch_slice = slicer.slice_route(fetch_route)
+    assert 'SECRET_KEY = "hardcoded-dev-secret"' in fetch_slice.code_bundle
+    assert "async def startup_event():" in fetch_slice.code_bundle
+    assert any(s.category == "http" for s in fetch_slice.sinks)
+
+    xml_route = next(r for r in index.routes if r.path == "/xml")
+    xml_slice = slicer.slice_route(xml_route)
+    assert any(s.category == "file" for s in xml_slice.sinks)

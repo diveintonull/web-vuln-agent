@@ -45,6 +45,8 @@ _ACTOR_TOOL_ACL: dict[str, frozenset[str]] = {
             "code_server.list_routes",
             "code_server.get_slice",
             "code_server.read_symbol",
+            "code_server.list_files",
+            "code_server.read_file",
         }
     ),
     "exploit_verifier": frozenset(
@@ -52,6 +54,10 @@ _ACTOR_TOOL_ACL: dict[str, frozenset[str]] = {
             "sandbox_server.http_probe",
             "sandbox_server.start_oob_listener",
             "sandbox_server.check_oracle",
+            "code_server.list_routes",
+            "code_server.read_symbol",
+            "code_server.list_files",
+            "code_server.read_file",
         }
     ),
     "patch_agent": frozenset(
@@ -59,6 +65,8 @@ _ACTOR_TOOL_ACL: dict[str, frozenset[str]] = {
             "code_server.list_routes",
             "code_server.get_slice",
             "code_server.read_symbol",
+            "code_server.list_files",
+            "code_server.read_file",
             "patch_server.apply_patch",
             "patch_server.revert_patch",
             "patch_server.run_tests",
@@ -136,6 +144,26 @@ class LocalPolicyEngine:
                 return PolicyDecision(
                     decision="deny",
                     reason="http_probe path contains CRLF control characters",
+                )
+
+        # 3b. Read-only code_server.read_file path boundary & secret file guard
+        if tool_name == "read_file":
+            file_path = str(arguments.get("file_path", "")).strip()
+            normalized = file_path.replace("\\", "/")
+            posix = PurePosixPath(normalized)
+            if (
+                not normalized
+                or normalized.startswith("/")
+                or ".." in posix.parts
+                or ".git" in posix.parts
+                or posix.name == ".env"
+                or posix.name.startswith(".env.")
+            ):
+                return PolicyDecision(
+                    decision="deny",
+                    reason=(
+                        f"path traversal or protected file blocked in read_file: '{file_path}'"
+                    ),
                 )
 
         # 4. Patch path boundary & diff-size guard

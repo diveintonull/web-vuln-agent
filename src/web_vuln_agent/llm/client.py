@@ -133,6 +133,7 @@ class AsyncLLMClient:
         self._client = client or AsyncOpenAI(
             api_key=resolved_key or "EMPTY",
             base_url=spec.base_url,
+            timeout=60.0,
         )
 
     async def complete(

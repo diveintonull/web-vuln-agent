@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 from mcp.server import MCPServer
@@ -77,6 +78,15 @@ class SandboxToolService:
         self._probe_history.clear()
         self._probe_seq = 0
 
+    def has_captured_secret(self, secret: str) -> str | None:
+        """Return probe_id if secret appeared in any server-recorded HTTP response."""
+        if not secret:
+            return None
+        for rec in self._probe_history.values():
+            if secret in rec.body:
+                return rec.probe_id
+        return None
+
     async def start_app(self, repo_path: str, dockerfile: str = "Dockerfile") -> dict[str, Any]:
         """Build and start the target web application in an isolated Docker sandbox."""
         if self.session is not None:
@@ -139,7 +149,7 @@ class SandboxToolService:
         headers: dict[str, str] | None = None,
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
-        data: str | None = None,
+        data: str | dict[str, Any] | None = None,
         timeout_s: float = 10.0,
         follow_redirects: bool = False,
         session_name: str = "default",
@@ -148,6 +158,23 @@ class SandboxToolService:
         url = f"{self.active_base_url}/{path.lstrip('/')}"
         jar = self._cookie_jars.setdefault(session_name, httpx.Cookies())
         start = time.monotonic()
+        req_headers = dict(headers or {})
+        encoded_data: bytes | None = None
+        data_repr: str | None = None
+        if isinstance(data, dict):
+            data_repr = urlencode(data, doseq=True)
+            encoded_data = data_repr.encode("utf-8")
+            if not any(k.lower() == "content-type" for k in req_headers):
+                req_headers["Content-Type"] = "application/x-www-form-urlencoded"
+        elif data is not None:
+            data_repr = str(data)
+            encoded_data = data_repr.encode("utf-8")
+            if (
+                "=" in data_repr
+                and not data_repr.lstrip().startswith(("{", "[", "<"))
+                and not any(k.lower() == "content-type" for k in req_headers)
+            ):
+                req_headers["Content-Type"] = "application/x-www-form-urlencoded"
         async with httpx.AsyncClient(
             timeout=timeout_s,
             follow_redirects=follow_redirects,
@@ -156,10 +183,10 @@ class SandboxToolService:
             resp = await client.request(
                 method=method.upper(),
                 url=url,
-                headers=headers,
+                headers=req_headers or None,
                 params=params,
                 json=json_body,
-                content=data.encode("utf-8") if data is not None else None,
+                content=encoded_data,
             )
             jar.update(client.cookies)
         elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
@@ -260,6 +287,34 @@ class SandboxToolService:
         ctx = dict(self._trusted_oracle_context)
         if trusted_context:
             ctx.update(trusted_context)
+
+        # Harness-seeded secret flag oracle (100% server-side; secret never given to LLM)
+        flag_secret = str(ctx.get("flag_secret", ""))
+        if flag_secret:
+            if flag_secret in probe_rec.body:
+                flag_res = OracleResult(
+                    confirmed=True,
+                    oracle_type="flag_capture",
+                    status_code=probe_rec.status_code,
+                    matched_canary=flag_secret,
+                    evidence=(
+                        f"Captured harness-injected runtime secret in server-recorded probe "
+                        f"'{probe_id}' (HTTP {probe_rec.status_code})."
+                    ),
+                    details={"probe_id": probe_id, "vuln_type": vt.value},
+                )
+                return flag_res.model_dump()
+            if ctx.get("flag_capture_required"):
+                return OracleResult(
+                    confirmed=False,
+                    oracle_type="flag_capture",
+                    status_code=probe_rec.status_code,
+                    evidence=(
+                        f"Runtime flag not yet present in server-recorded probe '{probe_id}' "
+                        f"(HTTP {probe_rec.status_code}). Continue exploiting to extract the flag."
+                    ),
+                    details={"probe_id": probe_id, "vuln_type": vt.value},
+                ).model_dump()
 
         # Cross-session IDOR verification when no pre-seeded victim_canary is configured
         if vt in (VulnType.IDOR, VulnType.AUTHZ_BYPASS) and not ctx.get("victim_canary"):

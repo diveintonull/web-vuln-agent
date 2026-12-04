@@ -6,7 +6,7 @@
 3. Distinguish safe parameterized `subprocess.run(["cmd", arg], shell=False)` from shell-interpreted strings or dangerous argument injection.
 
 ## Sandbox Verification Strategy
-- For Command Injection / Deserialization: verify whether the sandbox's seeded `/tmp/canary_secret` value can be surfaced via `check_oracle(vuln_type="cmd_injection")`.
+- For Command Injection / Deserialization: execute a safe read command to surface the sandbox's seeded canary/flag target (e.g. `/tmp/canary_secret` or the flag/secret path configured in `Dockerfile` / startup scripts) and verify via `check_oracle(vuln_type="cmd_injection")`.
 - For SSTI: submit a benign arithmetic template expression (e.g. `17*289`) and confirm via `check_oracle(vuln_type="ssti")` that the evaluated value appears without the raw expression.
 
 ## Minimal Remediation Pattern

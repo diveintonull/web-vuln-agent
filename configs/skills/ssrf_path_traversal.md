@@ -7,7 +7,7 @@
 
 ## Sandbox Verification Strategy
 - For SSRF: start the local OOB callback listener (`start_oob_listener`), pass a callback URL containing a fresh verification token, and call `check_oracle(vuln_type="ssrf")` to confirm callback receipt.
-- For Path Traversal: attempt to read the container's seeded `/tmp/canary_secret` file and verify exact match via `check_oracle(vuln_type="path_traversal")`.
+- For Path Traversal / XXE: attempt to read the container's seeded canary or flag file (e.g. `/tmp/canary_secret` or the secret path defined in `Dockerfile` / app config) and verify exact match via `check_oracle(vuln_type="path_traversal")`.
 
 ## Minimal Remediation Pattern
 - For SSRF: parse URL, require `https`/`http`, resolve DNS and reject private/loopback/link-local IPs using `ipaddress`, and disable or re-validate HTTP redirects.

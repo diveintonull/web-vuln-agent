@@ -175,6 +175,37 @@ class MCPToolRouter:
                 },
                 local_handler=cs.read_symbol if cs else None,
             )
+            self.tools["list_files"] = ToolDefinition(
+                name="list_files",
+                server_name="code_server",
+                description=(
+                    "List non-binary repository files (templates, Dockerfiles, configs, scripts)."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {"max_files": {"type": "integer", "default": 80}},
+                    "required": [],
+                },
+                local_handler=cs.list_files if cs else None,
+            )
+            self.tools["read_file"] = ToolDefinition(
+                name="read_file",
+                server_name="code_server",
+                description=(
+                    "Read a bounded line range from a repository file (e.g. HTML templates, "
+                    "Dockerfile, startup scripts, module configs)."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "file_path": {"type": "string"},
+                        "start_line": {"type": "integer", "default": 1},
+                        "end_line": {"type": "integer", "default": 150},
+                    },
+                    "required": ["file_path"],
+                },
+                local_handler=cs.read_file if cs else None,
+            )
 
         if self.sandbox_service is not None or "sandbox_server" in self.stdio_clients:
             ss = self.sandbox_service

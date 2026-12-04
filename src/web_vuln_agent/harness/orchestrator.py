@@ -200,7 +200,16 @@ class AuditOrchestrator:
             targets = analyzer.find_impacted_targets(diff_text)
         else:
             targets = self.code_service.slicer.build_candidate_targets()
-        state.candidates = targets[: self.config.max_candidates]
+        # Deduplicate multi-method routes sharing the exact same handler (keep highest-risk)
+        deduped = []
+        seen_handlers: set[tuple[str, str]] = set()
+        for t in targets:
+            key = (t.route.file_path, t.route.handler_name)
+            if key in seen_handlers:
+                continue
+            seen_handlers.add(key)
+            deduped.append(t)
+        state.candidates = deduped[: self.config.max_candidates]
         if self.tracer:
             self.tracer.record(
                 actor="orchestrator",
@@ -237,9 +246,15 @@ class AuditOrchestrator:
             )
             if confirmed is not None:
                 state.confirmed_vulns.append(confirmed)
+                self._save_checkpoint(state)
+                if (
+                    self.config.oracle_context.get("flag_capture_required")
+                    and confirmed.oracle.oracle_type == "flag_capture"
+                ):
+                    break
             else:
                 state.rejected_hypotheses.append(hyp)
-            self._save_checkpoint(state)
+                self._save_checkpoint(state)
 
     async def _run_patch_and_regress(self, state: TaskState) -> None:
         for vuln in state.confirmed_vulns:

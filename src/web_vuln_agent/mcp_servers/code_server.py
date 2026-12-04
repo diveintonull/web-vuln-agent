@@ -10,6 +10,41 @@ from mcp.server import MCPServer
 
 from web_vuln_agent.analysis.callgraph import CallGraphSlicer, RepositoryIndex
 
+_IGNORED_LIST_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "node_modules",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".agent_workspace",
+    }
+)
+_BINARY_EXTENSIONS = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".pdf",
+        ".zip",
+        ".tar",
+        ".gz",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".pyc",
+        ".so",
+        ".db",
+        ".sqlite",
+        ".sqlite3",
+    }
+)
+
 
 class CodeToolService:
     """Core logic backing the code_server MCP tools."""
@@ -89,6 +124,57 @@ class CodeToolService:
             ],
         }
 
+    def list_files(self, max_files: int = 80) -> dict[str, Any]:
+        """List non-binary repository files (templates, Dockerfiles, configs, source)."""
+        files: list[str] = []
+        for path in sorted(self.repo_path.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(self.repo_path)
+            if any(part in _IGNORED_LIST_DIRS for part in rel.parts):
+                continue
+            if rel.name == ".env" or rel.name.startswith(".env."):
+                continue
+            if path.suffix.lower() in _BINARY_EXTENSIONS:
+                continue
+            files.append(str(rel).replace("\\", "/"))
+            if len(files) >= max_files:
+                break
+        return {"files": files, "count": len(files)}
+
+    def read_file(
+        self,
+        file_path: str,
+        start_line: int = 1,
+        end_line: int = 150,
+    ) -> dict[str, Any]:
+        """Read a bounded line range from a repository file (jailed inside repo_path)."""
+        normalized = file_path.strip().replace("\\", "/").lstrip("/")
+        if not normalized:
+            return {"error": "Empty file_path"}
+        target = (self.repo_path / normalized).resolve()
+        try:
+            rel = target.relative_to(self.repo_path)
+        except ValueError:
+            return {"error": f"Path escapes repository root: {file_path}"}
+        if ".git" in rel.parts or rel.name == ".env" or rel.name.startswith(".env."):
+            return {"error": f"Access to protected file blocked: {file_path}"}
+        if not target.is_file():
+            return {"error": f"File not found: {file_path}"}
+
+        start = max(1, int(start_line))
+        end = min(start + 199, max(start, int(end_line)))
+        raw_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        chunk = raw_lines[start - 1 : end]
+        numbered = "\n".join(f"{ln}: {txt}" for ln, txt in enumerate(chunk, start=start))
+        return {
+            "file_path": str(rel).replace("\\", "/"),
+            "start_line": start,
+            "end_line": min(end, len(raw_lines)),
+            "total_lines": len(raw_lines),
+            "content": numbered[:6144],
+        }
+
 
 def create_code_mcp_server(repo_path: Path) -> MCPServer:
     """Create an MCPServer exposing code analysis tools for a target repository."""
@@ -122,6 +208,20 @@ def create_code_mcp_server(repo_path: Path) -> MCPServer:
     def read_symbol(symbol_name: str) -> dict[str, Any]:
         """Read full definition of a function or class method by name or file::qualname."""
         return service.read_symbol(symbol_name)
+
+    @server.tool()
+    def list_files(max_files: int = 80) -> dict[str, Any]:
+        """List non-binary repository files (source, templates, Dockerfiles, configs)."""
+        return service.list_files(max_files=max_files)
+
+    @server.tool()
+    def read_file(
+        file_path: str,
+        start_line: int = 1,
+        end_line: int = 150,
+    ) -> dict[str, Any]:
+        """Read a bounded line range from a repository file (templates, Dockerfile, config)."""
+        return service.read_file(file_path=file_path, start_line=start_line, end_line=end_line)
 
     return server
 

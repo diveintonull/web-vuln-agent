@@ -108,20 +108,48 @@ class ContextManager:
             return True
         return self.estimate_message_tokens(messages) > self.max_tokens
 
+    @staticmethod
+    def _group_atomic_turns(non_system: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        """Group assistant(tool_calls) messages with their following role='tool' responses.
+
+        Prevents OpenAI/DeepSeek HTTP 400 errors caused by slicing between an assistant
+        tool_calls message and its corresponding tool response messages.
+        """
+        groups: list[list[dict[str, Any]]] = []
+        idx = 0
+        while idx < len(non_system):
+            msg = non_system[idx]
+            if msg.get("role") == "assistant" and msg.get("tool_calls"):
+                group = [msg]
+                idx += 1
+                while idx < len(non_system) and non_system[idx].get("role") == "tool":
+                    group.append(non_system[idx])
+                    idx += 1
+                groups.append(group)
+            elif msg.get("role") == "tool":
+                # Drop stray orphaned tool messages defensively
+                idx += 1
+            else:
+                groups.append([msg])
+                idx += 1
+        return groups
+
     def compact_messages(
         self,
         messages: list[dict[str, Any]],
         notes_text: str = "",
     ) -> list[dict[str, Any]]:
-        """Compress conversation history to system prompt + workspace notes + recent turns."""
+        """Compress history to system prompt + workspace notes + atomic recent turns."""
         if not self.should_compact(messages):
             return list(messages)
 
         system_msgs = [m for m in messages if m.get("role") == "system"]
         non_system = [m for m in messages if m.get("role") != "system"]
+        groups = self._group_atomic_turns(non_system)
 
-        dropped_count = max(0, len(non_system) - self.keep_recent_turns)
-        recent = non_system[-self.keep_recent_turns :] if self.keep_recent_turns > 0 else []
+        kept_groups = groups[-self.keep_recent_turns :] if self.keep_recent_turns > 0 else []
+        recent = [m for g in kept_groups for m in g]
+        dropped_count = max(0, len(non_system) - len(recent))
 
         summary_content = (
             f"[Context Compacted: {dropped_count} earlier messages summarized]\n\n"

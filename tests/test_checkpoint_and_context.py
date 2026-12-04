@@ -126,3 +126,49 @@ def test_context_manager_compaction_on_turns_and_tokens() -> None:
         {"role": "assistant", "content": "ok"},
     ]
     assert cm.should_compact(huge_msgs) is True
+
+
+def test_context_manager_preserves_atomic_tool_call_groups() -> None:
+    """Compaction must never orphan role='tool' messages from preceding assistant tool_calls."""
+    cm = ContextManager(max_tokens=16_000, max_turns=4, keep_recent_turns=1)
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "initial prompt"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc1",
+                    "type": "function",
+                    "function": {"name": "http_probe", "arguments": "{}"},
+                },
+            ],
+        },
+        {"role": "tool", "tool_call_id": "tc1", "name": "http_probe", "content": "resp1"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc2",
+                    "type": "function",
+                    "function": {"name": "http_probe", "arguments": "{}"},
+                },
+                {
+                    "id": "tc3",
+                    "type": "function",
+                    "function": {"name": "check_oracle", "arguments": "{}"},
+                },
+            ],
+        },
+        {"role": "tool", "tool_call_id": "tc2", "name": "http_probe", "content": "resp2"},
+        {"role": "tool", "tool_call_id": "tc3", "name": "check_oracle", "content": "resp3"},
+    ]
+
+    compacted = cm.compact_messages(messages, notes_text="notes")
+    # Must keep system + summary + the entire final atomic group [assistant(tc2,tc3), tool2, tool3]
+    assert [m["role"] for m in compacted] == ["system", "user", "assistant", "tool", "tool"]
+    assert compacted[2]["tool_calls"][0]["id"] == "tc2"
+    assert compacted[3]["tool_call_id"] == "tc2"
+    assert compacted[4]["tool_call_id"] == "tc3"

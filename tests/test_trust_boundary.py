@@ -405,3 +405,14 @@ async def test_default_on_local_mcp_guard_enforces_acl_and_safety_without_proxy(
     assert "probe_id" in oracle_props
     for forbidden in ("status_code", "body", "baseline_body", "victim_canary", "canary_markers"):
         assert forbidden not in oracle_props
+
+    # 6. read_file enforces path jail & blocks .env/.git in LocalPolicyEngine
+    for bad_path in ("../../etc/passwd", "/etc/passwd", ".env", ".env.local", ".git/config"):
+        with pytest.raises(MCPGuardDeniedError, match="path traversal or protected file blocked"):
+            await guard.invoke(
+                actor="exploit_verifier",
+                server_name="code_server",
+                tool_name="read_file",
+                arguments={"file_path": bad_path},
+                local_handler=lambda **_kw: {"content": "nope"},
+            )

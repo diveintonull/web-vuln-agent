@@ -140,6 +140,59 @@ class RepositoryIndex:
         return list(self.functions_by_name.get(symbol, []))
 
 
+_STARTUP_HOOK_NAMES = frozenset(
+    {
+        "startup",
+        "startup_event",
+        "on_startup",
+        "init_db",
+        "seed_db",
+        "seed_data",
+        "setup_db",
+        "create_tables",
+    }
+)
+
+
+def _extract_module_preamble(parsed_file: ParsedFile, max_lines: int = 45) -> str:
+    """Extract compact module-level globals/config outside function bodies."""
+    lines = parsed_file.source.splitlines()
+    if not lines:
+        return ""
+
+    fn_lines: set[int] = set()
+    for fn in parsed_file.functions:
+        # Exclude function body and decorators immediately above the function
+        dec_start = max(1, fn.start_line - len(fn.decorators))
+        for ln in range(dec_start, fn.end_line + 1):
+            fn_lines.add(ln)
+
+    selected: list[str] = []
+    for idx, line in enumerate(lines, start=1):
+        if idx in fn_lines:
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        # Skip boilerplate imports to preserve token budget for globals/config/secrets
+        if stripped.startswith(("import ", "from ")) and "import" in stripped:
+            continue
+        selected.append(f"{idx}: {line}")
+        if len(selected) >= max_lines:
+            selected.append("# ... (module globals truncated)")
+            break
+
+    return "\n".join(selected)
+
+
+def _is_startup_hook(fn: ParsedFunction) -> bool:
+    if fn.name.lower() in _STARTUP_HOOK_NAMES:
+        return True
+    return any(
+        "startup" in dec.lower() or "before_first_request" in dec.lower() for dec in fn.decorators
+    )
+
+
 class CallGraphSlicer:
     """Slices a repository from an HTTP route handler down through called functions."""
 
@@ -424,6 +477,15 @@ class CallGraphSlicer:
             header_lines = [f"# === File: {file_path} ==="]
 
             if parsed_file is not None:
+                # Include compact module-level globals/config (e.g. SECRET_KEY, seeded state)
+                preamble = _extract_module_preamble(parsed_file)
+                if preamble:
+                    preamble_block = f"# --- Module Globals ({file_path}) ---\n{preamble}"
+                    preamble_tokens = estimate_tokens(preamble_block)
+                    if used_tokens + preamble_tokens <= max_tokens // 2:
+                        header_lines.append(preamble_block)
+                        used_tokens += preamble_tokens
+
                 # Fold unrelated functions in the same file as compact signatures
                 folded = [
                     f"# (folded) {other.signature}"
@@ -431,7 +493,7 @@ class CallGraphSlicer:
                     if f"{other.file_path}::{other.qualname}" not in active_keys
                 ]
                 if folded:
-                    header_lines.extend(folded[:8])
+                    header_lines.extend(folded[:12])
 
             file_chunks = ["\n".join(header_lines)]
             for fn in active_fns:
@@ -442,6 +504,21 @@ class CallGraphSlicer:
                     continue
                 file_chunks.append(chunk)
                 used_tokens += chunk_tokens
+
+            # Include compact app startup/seed hooks (critical for multi-tenant/auth context)
+            if parsed_file is not None:
+                for other in parsed_file.functions:
+                    o_key = f"{other.file_path}::{other.qualname}"
+                    if o_key in active_keys or not _is_startup_hook(other):
+                        continue
+                    hook_chunk = (
+                        f"# startup/seed hook lines {other.start_line}-{other.end_line}\n"
+                        f"{other.source}"
+                    )
+                    hook_tokens = estimate_tokens(hook_chunk)
+                    if used_tokens + hook_tokens <= max_tokens and hook_tokens <= 600:
+                        file_chunks.append(hook_chunk)
+                        used_tokens += hook_tokens
 
             sections.append("\n\n".join(file_chunks))
             files_included.append(file_path)

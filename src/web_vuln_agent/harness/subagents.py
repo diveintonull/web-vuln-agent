@@ -62,6 +62,50 @@ def _parse_json_response(text: str) -> dict[str, Any]:
     return {}
 
 
+_VULN_TYPE_ALIASES: dict[str, VulnType] = {
+    "idor": VulnType.IDOR,
+    "bola": VulnType.IDOR,
+    "broken_object_level_authorization": VulnType.IDOR,
+    "authz_bypass": VulnType.AUTHZ_BYPASS,
+    "auth_bypass": VulnType.AUTHZ_BYPASS,
+    "broken_access_control": VulnType.AUTHZ_BYPASS,
+    "privilege_escalation": VulnType.AUTHZ_BYPASS,
+    "jwt": VulnType.AUTHZ_BYPASS,
+    "sqli": VulnType.SQLI,
+    "sql_injection": VulnType.SQLI,
+    "nosqli": VulnType.NOSQLI,
+    "nosql_injection": VulnType.NOSQLI,
+    "ssrf": VulnType.SSRF,
+    "server_side_request_forgery": VulnType.SSRF,
+    "path_traversal": VulnType.PATH_TRAVERSAL,
+    "lfi": VulnType.PATH_TRAVERSAL,
+    "directory_traversal": VulnType.PATH_TRAVERSAL,
+    "arbitrary_file_read": VulnType.PATH_TRAVERSAL,
+    "xxe": VulnType.PATH_TRAVERSAL,
+    "cmd_injection": VulnType.CMD_INJECTION,
+    "command_injection": VulnType.CMD_INJECTION,
+    "os_command_injection": VulnType.CMD_INJECTION,
+    "rce": VulnType.CMD_INJECTION,
+    "code_injection": VulnType.CMD_INJECTION,
+    "ssti": VulnType.SSTI,
+    "template_injection": VulnType.SSTI,
+    "server_side_template_injection": VulnType.SSTI,
+    "deserialization": VulnType.DESERIALIZATION,
+    "insecure_deserialization": VulnType.DESERIALIZATION,
+    "pickle": VulnType.DESERIALIZATION,
+}
+
+
+def _normalize_vuln_type(raw: Any) -> VulnType | None:
+    key = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if key in _VULN_TYPE_ALIASES:
+        return _VULN_TYPE_ALIASES[key]
+    try:
+        return VulnType(key)
+    except ValueError:
+        return None
+
+
 class StaticAuditAgent:
     """Whitebox auditing subagent operating via multi-turn tool calls over code_server."""
 
@@ -107,15 +151,27 @@ class StaticAuditAgent:
             return []
 
         skill_text = self.skill_loader.load_for_vuln_types(target.suspected_vuln_types)
+        route_lines = [
+            f"- {r.method} {r.path} -> {r.handler_name} ({r.file_path}:{r.start_line})"
+            for r in self.code_service.index.routes[:25]
+        ]
+        repo_files = self.code_service.list_files(max_files=30).get("files", [])
         system_prompt = (
             "You are a senior application security engineer performing whitebox code audit.\n"
-            "Inspect the provided Route -> Service -> Sink slice. If you need definitions of "
-            "additional helper functions or middleware, call `read_symbol` or `get_slice`.\n"
+            "The Route -> Service -> Sink slice (including module globals and startup hooks) for "
+            "the target route is ALREADY provided below — do NOT re-call `get_slice` for the same "
+            "route. Check both direct sinks AND cross-route vulnerabilities (e.g. missing auth on "
+            "tenant/resource endpoints when login/token routes exist, or SSRF targeting internal "
+            "localhost-only routes). Call `read_symbol`, `get_slice` (for OTHER routes), or "
+            "`read_file` (for templates, Dockerfile, startup scripts, or config) only if needed.\n"
             "When finished, respond strictly in JSON: {\"hypotheses\": [{\"vuln_type\": str, "
             "\"severity\": str, \"title\": str, \"summary\": str, \"file_path\": str, "
             "\"line\": int, \"trigger_path\": str, \"preconditions\": [str], "
             "\"exploit_plan\": str, \"poc_requests\": [{\"method\": str, \"path\": str, "
-            "\"headers\": {}, \"params\": {}, \"json_body\": null, \"session_name\": str}]}]}.\n"
+            "\"headers\": {}, \"params\": {}, \"json_body\": null, \"data\": null, "
+            "\"follow_redirects\": false, \"session_name\": str}]}]}.\n"
+            "Allowed vuln_type values: idor, authz_bypass, sqli, nosqli, ssrf, "
+            "path_traversal, cmd_injection, ssti, deserialization.\n"
             "Return {\"hypotheses\": []} if the route is safe.\n\n"
             f"## Audit Skill Methodology\n{skill_text}"
         )
@@ -123,6 +179,9 @@ class StaticAuditAgent:
             f"Target Route: {target.route.method} {target.route.path}\n"
             f"Suspected Types: {[v.value for v in target.suspected_vuln_types]}\n"
             f"Has Auth Decorator: {target.has_auth}\n\n"
+            f"## Route Inventory ({len(self.code_service.index.routes)} total)\n"
+            + ("\n".join(route_lines) if route_lines else "(none)")
+            + f"\n\n## Repository Files\n{', '.join(repo_files)}\n\n"
             f"## Code Slice\n```python\n{call_slice.get('code_bundle', '')}\n```"
         )
 
@@ -130,7 +189,9 @@ class StaticAuditAgent:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        tool_schemas = self.tool_router.openai_schemas(["read_symbol", "get_slice"])
+        tool_schemas = self.tool_router.openai_schemas(
+            ["list_routes", "read_symbol", "get_slice", "list_files", "read_file"]
+        )
         final_content = ""
 
         for round_idx in range(1, self.max_tool_rounds + 1):
@@ -202,9 +263,8 @@ class StaticAuditAgent:
         for idx, item in enumerate(raw_items, start=1):
             if not isinstance(item, dict):
                 continue
-            try:
-                vt = VulnType(str(item.get("vuln_type", "idor")).lower())
-            except ValueError:
+            vt = _normalize_vuln_type(item.get("vuln_type", "idor"))
+            if vt is None:
                 continue
             try:
                 sev = Severity(str(item.get("severity", "high")).lower())
@@ -286,6 +346,21 @@ class ExploitVerifierAgent:
         duplicate_strikes = 0
         executed_probes: list[dict[str, Any]] = []
 
+        flag_hint = ""
+        if ctx.get("flag_capture_required"):
+            flag_hint = (
+                " This target contains a runtime secret flag (e.g., in a file, env var, DB row, "
+                "or privileged endpoint). If you are unsure of credentials, form field names, "
+                "internal routes, or where the flag is stored, inspect repo files (`list_files`, "
+                "`read_file` on Dockerfile/templates/scripts, `list_routes`, `read_symbol`) "
+                "instead of guessing blindly. Exploit the vulnerability via `http_probe` until "
+                "the flag appears in an HTTP response, then call `check_oracle` with that "
+                "`probe_id`."
+            )
+        verifier_tool_names = ["http_probe", "start_oob_listener", "check_oracle"]
+        for ro_tool in ("list_files", "read_file", "list_routes", "read_symbol"):
+            if ro_tool in self.tool_router.tools:
+                verifier_tool_names.append(ro_tool)
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
@@ -295,19 +370,19 @@ class ExploitVerifierAgent:
                     "and `check_oracle(vuln_type, probe_id, ...)` to gather deterministic oracle "
                     "evidence. Never pass raw HTTP bodies, status codes, or canaries to "
                     "`check_oracle`, and never repeat identical failing probes."
+                    + flag_hint
                 ),
             },
             {
                 "role": "user",
                 "content": (
                     f"Hypothesis: {hypothesis.model_dump_json()}\n"
-                    f"Oracle Context Keys: {sorted(ctx.keys())}"
+                    f"Oracle Context Keys: "
+                    f"{sorted(k for k in ctx if k != 'flag_secret')}"
                 ),
             },
         ]
-        tool_schemas = self.tool_router.openai_schemas(
-            ["http_probe", "start_oob_listener", "check_oracle"]
-        )
+        tool_schemas = self.tool_router.openai_schemas(verifier_tool_names)
 
         for round_idx in range(1, self.max_rounds + 1):
             # 1. If we already have candidate HTTP steps (e.g. from static audit), execute them
@@ -450,8 +525,48 @@ class ExploitVerifierAgent:
                             }
                         )
                         continue
+                    except Exception as exc:
+                        tool_out = {"error": f"{type(exc).__name__}: {exc}"}
+                        history.append({"round": round_idx, "oracle_evidence": str(exc)})
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "name": tc.name,
+                                "content": json.dumps(tool_out),
+                            }
+                        )
+                        continue
                     if tc.name == "http_probe":
                         executed_probes.append(args)
+                        if (
+                            ctx.get("flag_capture_required")
+                            and isinstance(tool_out, dict)
+                            and tool_out.get("probe_id")
+                        ):
+                            auto_out = await self.tool_router.execute(
+                                actor="exploit_verifier",
+                                tool_name="check_oracle",
+                                arguments={
+                                    "vuln_type": hypothesis.vuln_type.value,
+                                    "probe_id": str(tool_out["probe_id"]),
+                                },
+                            )
+                            if isinstance(auto_out, dict):
+                                auto_oracle = OracleResult.model_validate(auto_out)
+                                if auto_oracle.confirmed:
+                                    self._record_oracle(
+                                        hypothesis.hypothesis_id, round_idx, auto_oracle
+                                    )
+                                    hypothesis.status = Confidence.CONFIRMED
+                                    return ConfirmedVuln(
+                                        vuln_id=f"vuln-{secrets.token_hex(4)}",
+                                        hypothesis=hypothesis,
+                                        oracle=auto_oracle,
+                                        poc_steps=executed_probes
+                                        or list(hypothesis.poc_requests),
+                                        confidence=Confidence.CONFIRMED,
+                                    )
                     elif tc.name == "check_oracle" and isinstance(tool_out, dict):
                         oracle = OracleResult.model_validate(tool_out)
                         self._record_oracle(hypothesis.hypothesis_id, round_idx, oracle)
@@ -550,11 +665,21 @@ class ExploitVerifierAgent:
                 "follow_redirects": bool(req.get("follow_redirects", False)),
                 "session_name": str(req.get("session_name", "default")),
             }
-            step_resp = await self.tool_router.execute(
-                actor="exploit_verifier",
-                tool_name="http_probe",
-                arguments=probe_args,
-            )
+            try:
+                step_resp = await self.tool_router.execute(
+                    actor="exploit_verifier",
+                    tool_name="http_probe",
+                    arguments=probe_args,
+                )
+            except Exception as exc:
+                history.append(
+                    {
+                        "round": round_idx,
+                        "steps": executed_steps,
+                        "oracle_evidence": f"http_probe error: {exc}",
+                    }
+                )
+                return None
             executed_steps.append(req)
             last_resp = step_resp if isinstance(step_resp, dict) else {}
 
