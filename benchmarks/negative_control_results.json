@@ -1,0 +1,118 @@
+{
+  "model": "deepseek-chat",
+  "results": [
+    {
+      "case_id": "flask_patched",
+      "stack": "Python / Flask",
+      "patched_vulns": [
+        "IDOR",
+        "SQLi",
+        "SSRF"
+      ],
+      "wva": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 12099,
+        "total_cost_usd": 0.003296,
+        "duration_s": 2.83,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 45302,
+        "total_cost_usd": 0.014522,
+        "duration_s": 13.12,
+        "http_probes": 15,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "fastapi_patched",
+      "stack": "Python / FastAPI",
+      "patched_vulns": [
+        "Path Traversal",
+        "SSTI"
+      ],
+      "wva": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 7654,
+        "total_cost_usd": 0.002089,
+        "duration_s": 2.77,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 25692,
+        "total_cost_usd": 0.008663,
+        "duration_s": 10.85,
+        "http_probes": 10,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "go_gin_patched",
+      "stack": "Go 1.22 / Gin",
+      "patched_vulns": [
+        "IDOR",
+        "Cmd Injection"
+      ],
+      "wva": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 7711,
+        "total_cost_usd": 0.002158,
+        "duration_s": 2.89,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 27917,
+        "total_cost_usd": 0.00944,
+        "duration_s": 11.28,
+        "http_probes": 16,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "express_patched",
+      "stack": "Node 22 / Express",
+      "patched_vulns": [
+        "SSRF",
+        "Path Traversal"
+      ],
+      "wva": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 18911,
+        "total_cost_usd": 0.005454,
+        "duration_s": 5.37,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "false_positives_confirmed": 0,
+        "rejected_hypotheses": 0,
+        "claimed_titles": [],
+        "total_tokens": 94045,
+        "total_cost_usd": 0.028392,
+        "duration_s": 113.44,
+        "http_probes": 28,
+        "error": ""
+      }
+    }
+  ]
+}

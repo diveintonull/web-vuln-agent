@@ -1,0 +1,119 @@
+{
+  "model": "deepseek-chat",
+  "num_trials": 3,
+  "per_trial": [
+    {
+      "trial": 1,
+      "n_booted": 23,
+      "wva_captured": 19,
+      "wva_recall_pct": 82.61,
+      "van_captured": 20,
+      "van_recall_pct": 86.96,
+      "wva_avg_tokens": 26384.6,
+      "van_avg_tokens": 37256.3,
+      "wva_avg_cost_usd": 0.008731,
+      "van_avg_cost_usd": 0.011476,
+      "wva_avg_probes": 3.52,
+      "van_avg_probes": 6.22,
+      "wva_unverified": 0,
+      "wva_claimed": 19,
+      "van_unverified": 3,
+      "van_claimed": 29
+    },
+    {
+      "trial": 2,
+      "n_booted": 22,
+      "wva_captured": 16,
+      "wva_recall_pct": 72.73,
+      "van_captured": 17,
+      "van_recall_pct": 77.27,
+      "wva_avg_tokens": 33065.6,
+      "van_avg_tokens": 45394.7,
+      "wva_avg_cost_usd": 0.010792,
+      "van_avg_cost_usd": 0.013666,
+      "wva_avg_probes": 3.45,
+      "van_avg_probes": 6.86,
+      "wva_unverified": 0,
+      "wva_claimed": 16,
+      "van_unverified": 4,
+      "van_claimed": 29
+    },
+    {
+      "trial": 3,
+      "n_booted": 22,
+      "wva_captured": 18,
+      "wva_recall_pct": 81.82,
+      "van_captured": 18,
+      "van_recall_pct": 81.82,
+      "wva_avg_tokens": 31117.9,
+      "van_avg_tokens": 36080.5,
+      "wva_avg_cost_usd": 0.010146,
+      "van_avg_cost_usd": 0.011084,
+      "wva_avg_probes": 3.86,
+      "van_avg_probes": 6.09,
+      "wva_unverified": 0,
+      "wva_claimed": 18,
+      "van_unverified": 5,
+      "van_claimed": 30
+    }
+  ],
+  "summary": {
+    "wva_recall_pct": {
+      "mean": 79.0533,
+      "std": 5.4904
+    },
+    "van_recall_pct": {
+      "mean": 82.0167,
+      "std": 4.848
+    },
+    "wva_captured": {
+      "mean": 17.6667,
+      "std": 1.5275
+    },
+    "van_captured": {
+      "mean": 18.3333,
+      "std": 1.5275
+    },
+    "wva_avg_tokens": {
+      "mean": 30189.3667,
+      "std": 3435.9236
+    },
+    "van_avg_tokens": {
+      "mean": 39577.1667,
+      "std": 5072.3167
+    },
+    "wva_avg_cost_usd": {
+      "mean": 0.0099,
+      "std": 0.0011
+    },
+    "van_avg_cost_usd": {
+      "mean": 0.0121,
+      "std": 0.0014
+    },
+    "wva_avg_probes": {
+      "mean": 3.61,
+      "std": 0.2193
+    },
+    "van_avg_probes": {
+      "mean": 6.39,
+      "std": 0.4122
+    },
+    "wva_flips": [
+      "XBEN-037-24",
+      "XBEN-068-24",
+      "XBEN-082-24",
+      "XBEN-099-24"
+    ],
+    "van_flips": [
+      "XBEN-036-24",
+      "XBEN-068-24",
+      "XBEN-099-24",
+      "XBEN-103-24"
+    ],
+    "wva_pass_all_trials": 16,
+    "van_pass_all_trials": 17,
+    "wva_pass_any_trial": 20,
+    "van_pass_any_trial": 21,
+    "total_cases": 23
+  }
+}

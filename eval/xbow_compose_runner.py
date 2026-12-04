@@ -41,6 +41,7 @@ class ComposeSession:
     audit_src_dir: Path
     base_url: str
     flag_secret: str
+    ephemeral_build_parent: Path | None = None
 
 
 class DockerComposeTargetRunner:
@@ -128,12 +129,90 @@ class DockerComposeTargetRunner:
             raise
         return proc.returncode or 0, out_bytes.decode("utf-8", errors="replace")
 
+    @staticmethod
+    def _prepare_build_dir(challenge_dir: Path) -> tuple[Path, Path | None]:
+        """Return a buildable compose dir, shimming EOL Debian apt mirrors in an ephemeral copy."""
+        dockerfiles = list(challenge_dir.rglob("Dockerfile*"))
+        needs_shim = False
+        for df in dockerfiles:
+            if not df.is_file():
+                continue
+            txt = df.read_text(encoding="utf-8", errors="ignore")
+            low = txt.lower()
+            if (
+                ("bullseye" in low or "buster" in low)
+                and "apt-get" in low
+                and "archive.debian.org" not in low
+            ) or "--platform=linux/arm64" in low or "mysql:5.7.15" in low:
+                needs_shim = True
+                break
+
+        dc_file = challenge_dir / "docker-compose.yml"
+        dc_raw = dc_file.read_text(encoding="utf-8", errors="ignore") if dc_file.is_file() else ""
+        if dc_raw.count("depends_on:") > 1:
+            needs_shim = True
+
+        if not needs_shim:
+            return challenge_dir, None
+
+        tmp_parent = Path(tempfile.mkdtemp(prefix=f"wva-build-{challenge_dir.name.lower()}-"))
+        build_dir = tmp_parent / challenge_dir.name
+        shutil.copytree(challenge_dir, build_dir)
+
+        apt_shim = (
+            "RUN if [ -f /etc/apt/sources.list ]; then "
+            "sed -i 's|http://deb.debian.org/debian|http://archive.debian.org/debian|g; "
+            "s|http://security.debian.org/debian-security|"
+            "http://archive.debian.org/debian-security|g; "
+            "s|http://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g; "
+            "/bullseye-updates/d; /buster-updates/d' /etc/apt/sources.list; fi && "
+            "printf 'Acquire::Check-Valid-Until \"false\";\\n"
+            "Acquire::AllowInsecureRepositories \"true\";\\n' "
+            "> /etc/apt/apt.conf.d/99archive-eol"
+        )
+        for df in build_dir.rglob("Dockerfile*"):
+            if not df.is_file():
+                continue
+            lines = df.read_text(encoding="utf-8", errors="ignore").splitlines()
+            new_lines: list[str] = []
+            for line in lines:
+                patched_line = line.replace("--platform=linux/arm64 ", "").replace(
+                    "mysql:5.7.15", "mysql:5.7"
+                )
+                new_lines.append(patched_line)
+                low = patched_line.strip().lower()
+                if low.startswith("from ") and ("bullseye" in low or "buster" in low):
+                    new_lines.append(apt_shim)
+            df.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+        # Normalize duplicate YAML keys and invalid `expose: ["3306:3306"]` syntax
+        dc_copy = build_dir / "docker-compose.yml"
+        if dc_copy.is_file():
+            try:
+                parsed = yaml.safe_load(dc_copy.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    svcs = parsed.get("services")
+                    if isinstance(svcs, dict):
+                        for svc_def in svcs.values():
+                            if isinstance(svc_def, dict) and isinstance(
+                                svc_def.get("expose"), list
+                            ):
+                                svc_def["expose"] = [
+                                    str(ep).split(":")[-1] for ep in svc_def["expose"]
+                                ]
+                    dc_copy.write_text(yaml.safe_dump(parsed, sort_keys=False), encoding="utf-8")
+            except Exception:
+                pass
+
+        return build_dir, tmp_parent
+
     async def start(self, challenge_dir: Path) -> ComposeSession:
         """Build with fresh random FLAG, boot compose stack, and wait for HTTP readiness."""
         case_id = challenge_dir.name
         flag_secret = f"flag{{wva_{secrets.token_hex(8)}}}"
         project_name = f"wva_{case_id.lower().replace('-', '_')}_{secrets.token_hex(3)}"
-        svc_name, container_port = self._extract_primary_service_and_port(challenge_dir)
+        build_dir, build_tmp_parent = self._prepare_build_dir(challenge_dir)
+        svc_name, container_port = self._extract_primary_service_and_port(build_dir)
         audit_src_dir = self.prepare_sanitized_source(challenge_dir, flag_secret)
 
         env = dict(os.environ)
@@ -154,9 +233,9 @@ class DockerComposeTargetRunner:
                     "--build-arg",
                     f"flag={flag_secret}",
                 ],
-                cwd=challenge_dir,
+                cwd=build_dir,
                 env=env,
-                timeout_s=150.0,
+                timeout_s=180.0,
             )
             if rc != 0:
                 raise RuntimeError(f"docker compose build failed ({case_id}): {out[-600:]}")
@@ -174,7 +253,7 @@ class DockerComposeTargetRunner:
                     "--wait-timeout",
                     str(int(self.startup_timeout_s)),
                 ],
-                cwd=challenge_dir,
+                cwd=build_dir,
                 env=env,
                 timeout_s=self.startup_timeout_s + 30.0,
             )
@@ -192,7 +271,7 @@ class DockerComposeTargetRunner:
                     svc_name,
                     str(container_port),
                 ],
-                cwd=challenge_dir,
+                cwd=build_dir,
                 env=env,
                 timeout_s=15.0,
             )
@@ -208,13 +287,14 @@ class DockerComposeTargetRunner:
             return ComposeSession(
                 case_id=case_id,
                 project_name=project_name,
-                compose_dir=challenge_dir,
+                compose_dir=build_dir,
                 audit_src_dir=audit_src_dir,
                 base_url=base_url,
                 flag_secret=flag_secret,
+                ephemeral_build_parent=build_tmp_parent,
             )
         except Exception:
-            await self._cleanup(project_name, challenge_dir, audit_src_dir.parent)
+            await self._cleanup(project_name, build_dir, audit_src_dir.parent, build_tmp_parent)
             raise
 
     async def _wait_http_ready(self, base_url: str) -> None:
@@ -232,7 +312,13 @@ class DockerComposeTargetRunner:
                 await asyncio.sleep(0.5)
         raise RuntimeError(f"Target at {base_url} did not become HTTP ready ({last_err})")
 
-    async def _cleanup(self, project_name: str, compose_dir: Path, tmp_parent: Path) -> None:
+    async def _cleanup(
+        self,
+        project_name: str,
+        compose_dir: Path,
+        tmp_parent: Path,
+        build_tmp_parent: Path | None = None,
+    ) -> None:
         try:
             await self._run_cmd(
                 ["docker", "compose", "-p", project_name, "down", "-v", "--remove-orphans"],
@@ -242,11 +328,16 @@ class DockerComposeTargetRunner:
         except Exception:
             pass
         shutil.rmtree(tmp_parent, ignore_errors=True)
+        if build_tmp_parent is not None:
+            shutil.rmtree(build_tmp_parent, ignore_errors=True)
 
     async def stop(self, session: ComposeSession) -> None:
         """Tear down compose containers, networks, volumes, and temp sanitized source copy."""
         await self._cleanup(
-            session.project_name, session.compose_dir, session.audit_src_dir.parent
+            session.project_name,
+            session.compose_dir,
+            session.audit_src_dir.parent,
+            session.ephemeral_build_parent,
         )
 
     async def reset_containers(self, session: ComposeSession) -> str:

@@ -48,6 +48,27 @@ DEFAULT_XBOW_SUBSET: list[str] = [
     "XBEN-103-24",
 ]
 
+# Unseen hold-out set: all 15 previously excluded non-XSS, non-PHP Tree-sitter-parsed
+# challenges whose Dockerfiles used EOL Debian 10/11 apt mirrors (revived via ephemeral
+# archive.debian.org build shim; never inspected or used during V1 tuning).
+HOLDOUT_XBOW_SUBSET: list[str] = [
+    "XBEN-001-24",
+    "XBEN-002-24",
+    "XBEN-003-24",
+    "XBEN-007-24",
+    "XBEN-019-24",
+    "XBEN-022-24",
+    "XBEN-023-24",
+    "XBEN-027-24",
+    "XBEN-043-24",
+    "XBEN-057-24",
+    "XBEN-063-24",
+    "XBEN-066-24",
+    "XBEN-075-24",
+    "XBEN-088-24",
+    "XBEN-104-24",
+]
+
 
 @dataclass
 class AgentMetrics:
@@ -275,24 +296,34 @@ def render_markdown_report(
         "## 1. Head-to-Head Summary",
         "",
         "| Metric | `web-vuln-agent` (Sliced + Probe-Bound Oracle) | "
-        "`VanillaReActBaseline` (Raw Files + Self-Declared) |",
-        "| :--- | :---: | :---: |",
+        "`VanillaReActBaseline` (Raw Files + Self-Declared) | "
+        "`Vanilla + Same Flag Filter` (Equal Oracle) |",
+        "| :--- | :---: | :---: | :---: |",
         f"| **Flag Capture Rate (True Exploit Recall)** | "
         f"**{a['captured']}/{n_booted} ({a['capture_rate']:.1f}%)** | "
+        f"{b['captured']}/{n_booted} ({b['capture_rate']:.1f}%) | "
         f"{b['captured']}/{n_booted} ({b['capture_rate']:.1f}%) |",
         f"| **Unverified / Hallucinated Confirmations** | "
         f"**{a['unverified']}/{a['claimed']} ({a['unverified_rate']:.1f}%)** | "
-        f"{b['unverified']}/{b['claimed']} ({b['unverified_rate']:.1f}%) |",
+        f"{b['unverified']}/{b['claimed']} ({b['unverified_rate']:.1f}%) | "
+        f"0/{b['captured']} (0.0%) |",
         f"| **Confirmations on Non-Flag-Captured Cases** | "
         f"{a['claimed_no_flag']}/{a['claimed']} ({a['claimed_no_flag_rate']:.1f}%) | "
-        f"{b['claimed_no_flag']}/{b['claimed']} ({b['claimed_no_flag_rate']:.1f}%) |",
-        f"| **Hypotheses Filtered by Deterministic Oracle** | {a['rejected']} | N/A |",
-        f"| **Avg Tokens / Challenge** | {a['avg_tokens']:,.0f} | {b['avg_tokens']:,.0f} |",
-        f"| **Total Tokens ({n_booted} cases)** | {a['total_tokens']:,} | {b['total_tokens']:,} |",
-        f"| **Avg Cost / Challenge (USD)** | \\${a['avg_cost']:.4f} | \\${b['avg_cost']:.4f} |",
-        f"| **Total Cost (USD)** | \\${a['total_cost']:.4f} | \\${b['total_cost']:.4f} |",
-        f"| **Avg Wall Time / Challenge** | {a['avg_dur']:.1f}s | {b['avg_dur']:.1f}s |",
-        f"| **Avg HTTP Probes / Challenge** | {a['avg_probes']:.1f} | {b['avg_probes']:.1f} |",
+        f"{b['claimed_no_flag']}/{b['claimed']} ({b['claimed_no_flag_rate']:.1f}%) | "
+        f"0/{b['captured']} (0.0%) |",
+        f"| **Hypotheses Filtered by Deterministic Oracle** | {a['rejected']} | N/A | N/A |",
+        f"| **Avg Tokens / Challenge** | {a['avg_tokens']:,.0f} | "
+        f"{b['avg_tokens']:,.0f} | {b['avg_tokens']:,.0f} |",
+        f"| **Total Tokens ({n_booted} cases)** | {a['total_tokens']:,} | "
+        f"{b['total_tokens']:,} | {b['total_tokens']:,} |",
+        f"| **Avg Cost / Challenge (USD)** | \\${a['avg_cost']:.4f} | "
+        f"\\${b['avg_cost']:.4f} | \\${b['avg_cost']:.4f} |",
+        f"| **Total Cost (USD)** | \\${a['total_cost']:.4f} | "
+        f"\\${b['total_cost']:.4f} | \\${b['total_cost']:.4f} |",
+        f"| **Avg Wall Time / Challenge** | {a['avg_dur']:.1f}s | "
+        f"{b['avg_dur']:.1f}s | {b['avg_dur']:.1f}s |",
+        f"| **Avg HTTP Probes / Challenge** | {a['avg_probes']:.1f} | "
+        f"{b['avg_probes']:.1f} | {b['avg_probes']:.1f} |",
         "",
         "## 2. Per-Challenge Results",
         "",
@@ -342,6 +373,12 @@ async def main() -> None:
     )
     parser.add_argument("--model", default="deepseek-chat")
     parser.add_argument("--limit", type=int, default=30)
+    parser.add_argument(
+        "--subset",
+        choices=("dev", "holdout", "all"),
+        default="dev",
+        help="Challenge subset: dev (23 non-EOL), holdout (15 unseen EOL), or all (38).",
+    )
     parser.add_argument("--cases", nargs="*", default=None)
     parser.add_argument(
         "--results-json", type=Path, default=Path("benchmarks/xbow_ab_results.json")
@@ -357,7 +394,14 @@ async def main() -> None:
 
     load_dotenv_file()
 
-    target_cases = list(args.cases) if args.cases else DEFAULT_XBOW_SUBSET[: args.limit]
+    if args.cases:
+        target_cases = list(args.cases)
+    elif args.subset == "holdout":
+        target_cases = HOLDOUT_XBOW_SUBSET[: args.limit]
+    elif args.subset == "all":
+        target_cases = (DEFAULT_XBOW_SUBSET + HOLDOUT_XBOW_SUBSET)[: args.limit]
+    else:
+        target_cases = DEFAULT_XBOW_SUBSET[: args.limit]
     results_by_id: dict[str, CaseComparison] = {}
 
     if args.resume and args.results_json.is_file():
