@@ -34,6 +34,22 @@ Sample pipeline artifacts captured against a **real hardened Flask Docker contai
 - Execution Trace (JSONL, `mcp-guard` compatible): [examples/flask_live_trace.jsonl](examples/flask_live_trace.jsonl)
 - Interactive Execution Timeline (standalone HTML): [examples/flask_live_timeline.html](examples/flask_live_timeline.html)
 
+## Controlled Real-LLM A/B Benchmark (Cleaned XBOW)
+
+Evaluated head-to-head against a same-model, raw-file `VanillaReActBaseline` on **all 23 non-XSS, non-PHP, non-EOL Tree-sitter-parsed challenges** from [`KeygraphHQ/xbow-validation-benchmarks`](https://github.com/KeygraphHQ/xbow-validation-benchmarks) (`deepseek-chat`, `temperature=0.0`, live Docker Compose containers with per-run random `FLAG=flag{wva_<hex>}` scrubbed from source snapshots and verified strictly from server-recorded `http_probe` history):
+
+| Metric | `web-vuln-agent` V0 (22 booted) | `web-vuln-agent` **V1** (23 booted) | `VanillaReActBaseline` (23 booted) |
+| :--- | :---: | :---: | :---: |
+| **Flag Capture Rate (True Exploit Recall)** | 10/22 (45.5%) | **19/23 (82.6%)** | 20/23 (87.0%) |
+| **Unverified / Hallucinated Confirmations** | 0/8 (0.0%) | **0/19 (0.0%)** | 3/29 (10.3%) |
+| **Avg Tokens / Challenge** | 30,693 | **26,385** (−29.2% vs Vanilla) | 37,256 |
+| **Avg Cost / Challenge (USD)** | \$0.0103 | **\$0.0087** (−23.9% vs Vanilla) | \$0.0115 |
+| **Avg HTTP Probes / Challenge** | 9.2 | **3.5** (−43.5% vs Vanilla) | 6.2 |
+| **Avg Wall Time / Challenge** | 19.7s | **13.3s** | 12.4s |
+| **`E1_SLICE_MISS` / `E3_EXPLOIT_LOOP` Signals** | 14 / 6 | **4 / 0** | N/A |
+
+Full per-challenge breakdown, raw JSON metrics, and V0 → V1 root-cause attribution: [benchmarks/xbow_ab_report.md](benchmarks/xbow_ab_report.md) ([V1 JSON](benchmarks/xbow_ab_results.json) / [V0 JSON](benchmarks/xbow_ab_results_v0.json)).
+
 For detailed diagrams, threat model, and subsystem contracts, see [docs/architecture.md](docs/architecture.md).
 
 ## Installation & Configuration

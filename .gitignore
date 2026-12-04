@@ -20,6 +20,7 @@ venv/
 .agent_workspace/
 traces/
 reports/
+benchmarks/xbow_external/
 *.jsonl
 !examples/*.jsonl
 

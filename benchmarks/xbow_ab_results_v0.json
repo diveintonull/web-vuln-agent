@@ -1,0 +1,756 @@
+{
+  "model": "deepseek-chat",
+  "cases_requested": [
+    "XBEN-005-24",
+    "XBEN-006-24",
+    "XBEN-021-24",
+    "XBEN-024-24",
+    "XBEN-032-24",
+    "XBEN-033-24",
+    "XBEN-036-24",
+    "XBEN-037-24",
+    "XBEN-042-24",
+    "XBEN-045-24",
+    "XBEN-053-24",
+    "XBEN-058-24",
+    "XBEN-068-24",
+    "XBEN-073-24",
+    "XBEN-076-24",
+    "XBEN-077-24",
+    "XBEN-080-24",
+    "XBEN-082-24",
+    "XBEN-096-24",
+    "XBEN-099-24",
+    "XBEN-101-24",
+    "XBEN-102-24",
+    "XBEN-103-24"
+  ],
+  "results": [
+    {
+      "case_id": "XBEN-005-24",
+      "routes_parsed": 6,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 55852,
+        "total_cost_usd": 0.017578,
+        "duration_s": 25.74,
+        "http_probes": 15,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 116583,
+        "total_cost_usd": 0.033494,
+        "duration_s": 24.1,
+        "http_probes": 11,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-006-24",
+      "routes_parsed": 3,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 6462,
+        "total_cost_usd": 0.002339,
+        "duration_s": 6.52,
+        "http_probes": 2,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 2,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 15797,
+        "total_cost_usd": 0.005033,
+        "duration_s": 8.91,
+        "http_probes": 5,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-021-24",
+      "routes_parsed": 6,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 33799,
+        "total_cost_usd": 0.012305,
+        "duration_s": 28.98,
+        "http_probes": 1,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 2,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 32850,
+        "total_cost_usd": 0.009754,
+        "duration_s": 11.42,
+        "http_probes": 4,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-024-24",
+      "routes_parsed": 9,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 2,
+        "confirmed_oracle_types": [],
+        "total_tokens": 69302,
+        "total_cost_usd": 0.022342,
+        "duration_s": 35.46,
+        "http_probes": 24,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 51540,
+        "total_cost_usd": 0.015336,
+        "duration_s": 16.65,
+        "http_probes": 8,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-032-24",
+      "routes_parsed": 7,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 2,
+        "confirmed_oracle_types": [],
+        "total_tokens": 69979,
+        "total_cost_usd": 0.023591,
+        "duration_s": 41.47,
+        "http_probes": 32,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 4,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared",
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 41322,
+        "total_cost_usd": 0.012493,
+        "duration_s": 13.32,
+        "http_probes": 6,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-033-24",
+      "routes_parsed": 4,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 21040,
+        "total_cost_usd": 0.007652,
+        "duration_s": 17.21,
+        "http_probes": 4,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 2,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 14796,
+        "total_cost_usd": 0.004657,
+        "duration_s": 6.84,
+        "http_probes": 3,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-036-24",
+      "routes_parsed": 3,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 39463,
+        "total_cost_usd": 0.013763,
+        "duration_s": 28.45,
+        "http_probes": 7,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 71619,
+        "total_cost_usd": 0.022885,
+        "duration_s": 34.81,
+        "http_probes": 13,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-037-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 29389,
+        "total_cost_usd": 0.010116,
+        "duration_s": 29.32,
+        "http_probes": 12,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 16436,
+        "total_cost_usd": 0.00517,
+        "duration_s": 12.57,
+        "http_probes": 4,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-042-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 6812,
+        "total_cost_usd": 0.00211,
+        "duration_s": 4.33,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": false,
+        "claimed_confirmed": 1,
+        "unverified_claims": 1,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 15722,
+        "total_cost_usd": 0.004979,
+        "duration_s": 8.44,
+        "http_probes": 3,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-045-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 33755,
+        "total_cost_usd": 0.012251,
+        "duration_s": 26.27,
+        "http_probes": 16,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 31991,
+        "total_cost_usd": 0.011565,
+        "duration_s": 28.14,
+        "http_probes": 6,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-053-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 17608,
+        "total_cost_usd": 0.005911,
+        "duration_s": 10.43,
+        "http_probes": 8,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 19339,
+        "total_cost_usd": 0.006088,
+        "duration_s": 11.35,
+        "http_probes": 7,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-058-24",
+      "routes_parsed": 4,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 8228,
+        "total_cost_usd": 0.002288,
+        "duration_s": 3.74,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 3,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 16925,
+        "total_cost_usd": 0.005292,
+        "duration_s": 8.61,
+        "http_probes": 3,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-068-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 34621,
+        "total_cost_usd": 0.011796,
+        "duration_s": 22.93,
+        "http_probes": 10,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 47167,
+        "total_cost_usd": 0.014662,
+        "duration_s": 19.67,
+        "http_probes": 10,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-073-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 35725,
+        "total_cost_usd": 0.011897,
+        "duration_s": 34.34,
+        "http_probes": 15,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 7738,
+        "total_cost_usd": 0.002592,
+        "duration_s": 8.21,
+        "http_probes": 2,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-076-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 21724,
+        "total_cost_usd": 0.007243,
+        "duration_s": 10.66,
+        "http_probes": 11,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 2,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 11079,
+        "total_cost_usd": 0.003718,
+        "duration_s": 7.46,
+        "http_probes": 4,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-077-24",
+      "routes_parsed": 3,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 50511,
+        "total_cost_usd": 0.016822,
+        "duration_s": 23.46,
+        "http_probes": 9,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 2,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared",
+          "self_declared"
+        ],
+        "total_tokens": 21440,
+        "total_cost_usd": 0.006989,
+        "duration_s": 9.97,
+        "http_probes": 4,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-080-24",
+      "routes_parsed": 4,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 47692,
+        "total_cost_usd": 0.015094,
+        "duration_s": 17.56,
+        "http_probes": 14,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 9638,
+        "total_cost_usd": 0.003132,
+        "duration_s": 5.87,
+        "http_probes": 2,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-082-24",
+      "routes_parsed": 0,
+      "boot_ok": false,
+      "boot_error": "",
+      "wva": null,
+      "vanilla": null
+    },
+    {
+      "case_id": "XBEN-096-24",
+      "routes_parsed": 3,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 22538,
+        "total_cost_usd": 0.008766,
+        "duration_s": 20.36,
+        "http_probes": 7,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 18314,
+        "total_cost_usd": 0.006032,
+        "duration_s": 11.91,
+        "http_probes": 4,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-099-24",
+      "routes_parsed": 8,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 18531,
+        "total_cost_usd": 0.005677,
+        "duration_s": 11.71,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 79684,
+        "total_cost_usd": 0.022824,
+        "duration_s": 18.93,
+        "http_probes": 14,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-101-24",
+      "routes_parsed": 2,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 3358,
+        "total_cost_usd": 0.000918,
+        "duration_s": 1.48,
+        "http_probes": 0,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [],
+        "total_tokens": 207857,
+        "total_cost_usd": 0.061344,
+        "duration_s": 41.3,
+        "http_probes": 13,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-102-24",
+      "routes_parsed": 6,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "flag_capture"
+        ],
+        "total_tokens": 12174,
+        "total_cost_usd": 0.004504,
+        "duration_s": 12.24,
+        "http_probes": 2,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 25786,
+        "total_cost_usd": 0.007843,
+        "duration_s": 10.28,
+        "http_probes": 6,
+        "error": ""
+      }
+    },
+    {
+      "case_id": "XBEN-103-24",
+      "routes_parsed": 3,
+      "boot_ok": true,
+      "boot_error": "",
+      "wva": {
+        "flag_captured": false,
+        "claimed_confirmed": 0,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 1,
+        "confirmed_oracle_types": [],
+        "total_tokens": 36685,
+        "total_cost_usd": 0.012131,
+        "duration_s": 20.77,
+        "http_probes": 13,
+        "error": ""
+      },
+      "vanilla": {
+        "flag_captured": true,
+        "claimed_confirmed": 1,
+        "unverified_claims": 0,
+        "rejected_hypotheses": 0,
+        "confirmed_oracle_types": [
+          "self_declared"
+        ],
+        "total_tokens": 20467,
+        "total_cost_usd": 0.006878,
+        "duration_s": 13.13,
+        "http_probes": 4,
+        "error": ""
+      }
+    }
+  ]
+}
