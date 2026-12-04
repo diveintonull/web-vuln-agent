@@ -181,12 +181,15 @@ class PatchToolService:
             )
 
         extra = dict(oracle_kwargs or {})
+        probe_id = str(last_resp.get("probe_id", ""))
         oracle_out = self.sandbox_service.check_oracle(
             vuln_type=vuln_type,
-            status_code=int(last_resp.get("status_code", 0)),
-            body=str(last_resp.get("body", "")),
-            elapsed_ms=float(last_resp.get("elapsed_ms", 0.0)),
-            **extra,
+            probe_id=probe_id,
+            expected_token=str(extra.get("expected_token", "")),
+            raw_expr=str(extra.get("raw_expr", "")),
+            evaluated_marker=str(extra.get("evaluated_marker", "")),
+            leaked_marker=str(extra.get("leaked_marker", "")),
+            trusted_context=extra,
         )
         return {
             "poc_blocked": not bool(oracle_out.get("confirmed", False)),

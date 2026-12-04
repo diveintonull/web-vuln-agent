@@ -14,7 +14,7 @@ from web_vuln_agent.llm.client import LLMClientProtocol
 from web_vuln_agent.llm.tracer import ExecutionTracer
 from web_vuln_agent.mcp_servers.client import MCPToolRouter
 from web_vuln_agent.mcp_servers.code_server import CodeToolService
-from web_vuln_agent.mcp_servers.guard_proxy import MCPGuardClient
+from web_vuln_agent.mcp_servers.guard_proxy import MCPGuardClient, MCPGuardDeniedError
 from web_vuln_agent.mcp_servers.patch_server import PatchToolService
 from web_vuln_agent.mcp_servers.sandbox_server import SandboxToolService
 from web_vuln_agent.models import (
@@ -278,6 +278,8 @@ class ExploitVerifierAgent:
         notes_text: str = "",
     ) -> ConfirmedVuln | None:
         ctx = dict(oracle_context or {})
+        # Bind trusted ground-truth oracle context strictly on the server side (never LLM args)
+        self.sandbox_service.set_oracle_context(ctx)
         candidate_steps = list(hypothesis.poc_requests)
         history: list[dict[str, Any]] = []
         seen_fingerprints: set[str] = set()
@@ -289,9 +291,10 @@ class ExploitVerifierAgent:
                 "role": "system",
                 "content": (
                     "You verify web vulnerability hypotheses inside a local isolated sandbox. "
-                    "Use `http_probe`, `start_oob_listener`, and `check_oracle` tool calls "
-                    "(or return JSON {\"poc_requests\": [...]}) to gather deterministic oracle "
-                    "evidence. Never repeat identical failing probes."
+                    "Use `http_probe` (returns a server-side `probe_id`), `start_oob_listener`, "
+                    "and `check_oracle(vuln_type, probe_id, ...)` to gather deterministic oracle "
+                    "evidence. Never pass raw HTTP bodies, status codes, or canaries to "
+                    "`check_oracle`, and never repeat identical failing probes."
                 ),
             },
             {
@@ -428,14 +431,25 @@ class ExploitVerifierAgent:
                 for tc in resp.tool_calls:
                     args = dict(tc.arguments)
                     if tc.name == "check_oracle":
-                        for k, v in ctx.items():
-                            args.setdefault(k, v)
                         args.setdefault("vuln_type", hypothesis.vuln_type.value)
-                    tool_out = await self.tool_router.execute(
-                        actor="exploit_verifier",
-                        tool_name=tc.name,
-                        arguments=args,
-                    )
+                    try:
+                        tool_out = await self.tool_router.execute(
+                            actor="exploit_verifier",
+                            tool_name=tc.name,
+                            arguments=args,
+                        )
+                    except MCPGuardDeniedError as exc:
+                        tool_out = {"error": str(exc), "blocked_by_guard": True}
+                        history.append({"round": round_idx, "oracle_evidence": str(exc)})
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "name": tc.name,
+                                "content": json.dumps(tool_out),
+                            }
+                        )
+                        continue
                     if tc.name == "http_probe":
                         executed_probes.append(args)
                     elif tc.name == "check_oracle" and isinstance(tool_out, dict):
@@ -544,16 +558,18 @@ class ExploitVerifierAgent:
             executed_steps.append(req)
             last_resp = step_resp if isinstance(step_resp, dict) else {}
 
+        oracle_args: dict[str, Any] = {
+            "vuln_type": hypothesis.vuln_type.value,
+            "probe_id": str(last_resp.get("probe_id", "")),
+        }
+        for safe_key in ("expected_token", "raw_expr", "evaluated_marker", "leaked_marker"):
+            if safe_key in ctx:
+                oracle_args[safe_key] = ctx[safe_key]
+
         oracle_dict = await self.tool_router.execute(
             actor="exploit_verifier",
             tool_name="check_oracle",
-            arguments={
-                "vuln_type": hypothesis.vuln_type.value,
-                "status_code": int(last_resp.get("status_code", 0)),
-                "body": str(last_resp.get("body", "")),
-                "elapsed_ms": float(last_resp.get("elapsed_ms", 0.0)),
-                **ctx,
-            },
+            arguments=oracle_args,
         )
         oracle = OracleResult.model_validate(oracle_dict)
         self._record_oracle(hypothesis.hypothesis_id, round_idx, oracle)

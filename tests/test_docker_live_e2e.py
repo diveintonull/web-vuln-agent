@@ -64,10 +64,11 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
         assert idor_resp["status_code"] == 200
         idor_oracle = sandbox_svc.check_oracle(
             vuln_type="idor",
-            status_code=idor_resp["status_code"],
-            body=idor_resp["body"],
-            victim_canary="CANARY_BOB_ORDER_SECRET_102",
-            attacker_canary="ALICE_PRIVATE_NOTE_101",
+            probe_id=idor_resp["probe_id"],
+            trusted_context={
+                "victim_canary": "CANARY_BOB_ORDER_SECRET_102",
+                "attacker_canary": "ALICE_PRIVATE_NOTE_101",
+            },
         )
         assert idor_oracle["confirmed"] is True
 
@@ -86,10 +87,9 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
         )
         sqli_oracle = sandbox_svc.check_oracle(
             vuln_type="sqli",
-            status_code=probe_sqli["status_code"],
-            body=probe_sqli["body"],
-            baseline_body=base_sqli["body"],
-            canary_markers=["CANARY_BOB_ORDER_SECRET_102"],
+            probe_id=probe_sqli["probe_id"],
+            baseline_probe_id=base_sqli["probe_id"],
+            trusted_context={"canary_markers": ["CANARY_BOB_ORDER_SECRET_102"]},
         )
         assert sqli_oracle["confirmed"] is True
 
@@ -105,8 +105,7 @@ async def test_live_docker_e2e_idor_sqli_ssrf_and_patch_reload(
         )
         ssrf_oracle = sandbox_svc.check_oracle(
             vuln_type="ssrf",
-            status_code=ssrf_resp["status_code"],
-            body=ssrf_resp["body"],
+            probe_id=ssrf_resp["probe_id"],
             expected_token=token,
         )
         assert ssrf_oracle["confirmed"] is True
@@ -188,8 +187,7 @@ async def test_live_docker_e2e_fastapi_path_traversal_and_ssti() -> None:
         assert pt_resp["status_code"] == 200
         pt_oracle = sandbox_svc.check_oracle(
             vuln_type="path_traversal",
-            status_code=pt_resp["status_code"],
-            body=pt_resp["body"],
+            probe_id=pt_resp["probe_id"],
         )
         assert pt_oracle["confirmed"] is True
 
@@ -203,8 +201,7 @@ async def test_live_docker_e2e_fastapi_path_traversal_and_ssti() -> None:
         assert ssti_resp["status_code"] == 200
         ssti_oracle = sandbox_svc.check_oracle(
             vuln_type="ssti",
-            status_code=ssti_resp["status_code"],
-            body=ssti_resp["body"],
+            probe_id=ssti_resp["probe_id"],
             raw_expr="{{17*289}}",
             evaluated_marker="4913",
         )

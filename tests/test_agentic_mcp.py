@@ -203,8 +203,7 @@ async def test_verifier_native_tool_calling_and_live_compaction() -> None:
                             name="check_oracle",
                             arguments={
                                 "vuln_type": "idor",
-                                "status_code": 200,
-                                "body": '{"order": {"secret_note": "CANARY_BOB_ORDER_SECRET_102"}}',
+                                "probe_id": "probe-0001",
                             },
                         )
                     ],

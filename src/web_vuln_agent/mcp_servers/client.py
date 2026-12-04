@@ -211,25 +211,31 @@ class MCPToolRouter:
                 name="check_oracle",
                 server_name="sandbox_server",
                 description=(
-                    "Evaluate deterministic vulnerability oracle against observed evidence."
+                    "Evaluate deterministic vulnerability oracle against a server-recorded "
+                    "http_probe ID (never pass raw response bodies or status codes)."
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
                         "vuln_type": {"type": "string"},
-                        "status_code": {"type": "integer"},
-                        "body": {"type": "string"},
-                        "victim_canary": {"type": "string"},
-                        "attacker_canary": {"type": "string"},
-                        "baseline_body": {"type": "string"},
-                        "canary_markers": {"type": "array", "items": {"type": "string"}},
+                        "probe_id": {
+                            "type": "string",
+                            "description": "probe_id returned by a prior http_probe call.",
+                        },
+                        "baseline_probe_id": {
+                            "type": "string",
+                            "description": "Optional probe_id of a benign baseline http_probe.",
+                        },
+                        "victim_probe_id": {
+                            "type": "string",
+                            "description": "Optional probe_id from a distinct victim session.",
+                        },
                         "expected_token": {"type": "string"},
-                        "elapsed_ms": {"type": "number"},
-                        "baseline_ms": {"type": "number"},
                         "raw_expr": {"type": "string"},
                         "evaluated_marker": {"type": "string"},
+                        "leaked_marker": {"type": "string"},
                     },
-                    "required": ["vuln_type", "status_code", "body"],
+                    "required": ["vuln_type", "probe_id"],
                 },
                 local_handler=ss.check_oracle if ss else None,
             )

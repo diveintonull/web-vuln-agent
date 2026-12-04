@@ -142,11 +142,11 @@ async def test_sandbox_mcp_cookie_session_redirect_and_oracle() -> None:
         # Step 2: Authenticated cookie carries over automatically for session 'alice'
         order_resp = await svc.http_probe("GET", "/api/orders/102", session_name="alice")
         assert order_resp["status_code"] == 200
+        assert order_resp["probe_id"].startswith("probe-")
+        svc.set_oracle_context({"victim_canary": "CANARY_BOB_ORDER_SECRET_102"})
         oracle_out = svc.check_oracle(
             vuln_type="idor",
-            status_code=order_resp["status_code"],
-            body=order_resp["body"],
-            victim_canary="CANARY_BOB_ORDER_SECRET_102",
+            probe_id=order_resp["probe_id"],
         )
         assert oracle_out["confirmed"] is True
 

@@ -19,6 +19,27 @@ _SQL_ERROR_PATTERNS = (
     re.compile(r"ORA-\d{5}"),
 )
 
+_SSTI_ARITH_PATTERN = re.compile(
+    r"^(?:\{\{|\$\{|#\{|<%=)\s*(-?\d{1,9})\s*([*+-])\s*(-?\d{1,9})\s*(?:\}\}|\}|%>)$"
+)
+
+
+def _evaluate_safe_ssti_arithmetic(raw_expr: str) -> str | None:
+    """Safely evaluate simple arithmetic template probes (e.g. {{17*289}} -> '4913')."""
+    match = _SSTI_ARITH_PATTERN.match(raw_expr.strip())
+    if not match:
+        return None
+    left = int(match.group(1))
+    op = match.group(2)
+    right = int(match.group(3))
+    if op == "*":
+        return str(left * right)
+    if op == "+":
+        return str(left + right)
+    if op == "-":
+        return str(left - right)
+    return None
+
 
 @dataclass
 class OOBEvent:
@@ -221,15 +242,15 @@ class DeterministicOracle:
             and oob_listener.canary_prefix in body
             and expected_token in body
         )
-        if oob_hit or canary_echo:
+        if oob_hit:
             return OracleResult(
                 confirmed=True,
                 oracle_type="ssrf_oob",
                 status_code=status_code,
                 matched_canary=expected_token,
                 evidence=(
-                    f"SSRF confirmed: local OOB listener hit={oob_hit}, "
-                    f"response canary echo={canary_echo} for token '{expected_token}'."
+                    f"SSRF confirmed: local OOB listener received server-side callback "
+                    f"(hit=True, canary_echo={canary_echo}) for token '{expected_token}'."
                 ),
                 details={"oob_hit": oob_hit, "canary_echo": canary_echo},
             )
@@ -237,7 +258,11 @@ class DeterministicOracle:
             confirmed=False,
             oracle_type="ssrf",
             status_code=status_code,
-            evidence=f"No OOB callback or canary echo detected for token '{expected_token}'.",
+            evidence=(
+                f"No server-side OOB callback detected for token '{expected_token}' "
+                f"(canary_echo={canary_echo} alone is insufficient)."
+            ),
+            details={"oob_hit": oob_hit, "canary_echo": canary_echo},
         )
 
     def check_file_or_rce(
@@ -267,16 +292,61 @@ class DeterministicOracle:
         status_code: int,
         body: str,
         raw_expr: str,
-        evaluated_marker: str,
+        evaluated_marker: str = "",
+        request_payload: str = "",
     ) -> OracleResult:
-        if evaluated_marker and evaluated_marker in body and raw_expr not in body:
+        computed = _evaluate_safe_ssti_arithmetic(raw_expr)
+        if computed is None:
+            return OracleResult(
+                confirmed=False,
+                oracle_type="ssti",
+                status_code=status_code,
+                evidence=(
+                    f"Rejected non-deterministic SSTI probe '{raw_expr}': "
+                    "must be a simple arithmetic template expression (e.g. {{17*289}})."
+                ),
+            )
+        expected = computed
+        if evaluated_marker and evaluated_marker != expected:
+            return OracleResult(
+                confirmed=False,
+                oracle_type="ssti",
+                status_code=status_code,
+                evidence=(
+                    f"SSTI marker mismatch: '{raw_expr}' evaluates to '{expected}', "
+                    f"not '{evaluated_marker}'."
+                ),
+            )
+        if request_payload:
+            if raw_expr not in request_payload:
+                return OracleResult(
+                    confirmed=False,
+                    oracle_type="ssti",
+                    status_code=status_code,
+                    evidence=(
+                        f"SSTI probe mismatch: expression '{raw_expr}' was not sent "
+                        "in the recorded HTTP request."
+                    ),
+                )
+            if expected in request_payload:
+                return OracleResult(
+                    confirmed=False,
+                    oracle_type="ssti",
+                    status_code=status_code,
+                    evidence=(
+                        f"SSTI rejected: evaluated result '{expected}' already appeared "
+                        "in the outgoing HTTP request."
+                    ),
+                )
+        if expected in body and raw_expr not in body:
             return OracleResult(
                 confirmed=True,
                 oracle_type="ssti",
                 status_code=status_code,
-                matched_canary=evaluated_marker,
+                matched_canary=expected,
                 evidence=(
-                    f"SSTI confirmed: template expression evaluated to '{evaluated_marker}'."
+                    f"SSTI confirmed: template expression '{raw_expr}' evaluated "
+                    f"server-side to '{expected}'."
                 ),
             )
         return OracleResult(
@@ -303,6 +373,7 @@ class DeterministicOracle:
                 canary_markers=list(kwargs.get("canary_markers", [])),
                 elapsed_ms=float(kwargs.get("elapsed_ms", 0.0)),
                 baseline_ms=float(kwargs.get("baseline_ms", 0.0)),
+                time_threshold_ms=float(kwargs.get("time_threshold_ms", 2500.0)),
             )
         if vuln_type == VulnType.SSRF:
             return self.check_ssrf(
@@ -324,6 +395,7 @@ class DeterministicOracle:
                 body=str(kwargs.get("body", "")),
                 raw_expr=str(kwargs.get("raw_expr", "")),
                 evaluated_marker=str(kwargs.get("evaluated_marker", "")),
+                request_payload=str(kwargs.get("request_payload", "")),
             )
         return OracleResult(
             confirmed=False,
